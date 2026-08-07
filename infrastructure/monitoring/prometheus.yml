@@ -1,0 +1,89 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: "prometheus"
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  - job_name: "gateway"
+    static_configs:
+      - targets: ["gateway:8000"]
+    metrics_path: /metrics
+
+  - job_name: "identity-service"
+    static_configs:
+      - targets: ["identity-service:8000"]
+    metrics_path: /metrics
+
+  - job_name: "vault-service"
+    static_configs:
+      - targets: ["vault-service:8000"]
+    metrics_path: /metrics
+
+  - job_name: "blockchain-service"
+    static_configs:
+      - targets: ["blockchain-service:8000"]
+    metrics_path: /metrics
+
+  - job_name: "trust-service"
+    static_configs:
+      - targets: ["trust-service:8000"]
+    metrics_path: /metrics
+
+  - job_name: "workflow-service"
+    static_configs:
+      - targets: ["workflow-service:8000"]
+    metrics_path: /metrics
+
+  - job_name: "ai-service"
+    static_configs:
+      - targets: ["ai-service:8000"]
+    metrics_path: /metrics
+
+  - job_name: "search-service"
+    static_configs:
+      - targets: ["search-service:8000"]
+    metrics_path: /metrics
+
+  - job_name: "audit-service"
+    static_configs:
+      - targets: ["audit-service:8000"]
+    metrics_path: /metrics
+
+  - job_name: "policy-service"
+    static_configs:
+      - targets: ["policy-service:8000"]
+    metrics_path: /metrics
+
+  - job_name: "integration-service"
+    static_configs:
+      - targets: ["integration-service:8000"]
+    metrics_path: /metrics
+
+  - job_name: "notification-service"
+    static_configs:
+      - targets: ["notification-service:8000"]
+    metrics_path: /metrics
+
+  - job_name: "analytics-service"
+    static_configs:
+      - targets: ["analytics-service:8000"]
+    metrics_path: /metrics
+
+  - job_name: "postgres"
+    static_configs:
+      - targets: ["postgres-exporter:9187"]
+
+  - job_name: "redis"
+    static_configs:
+      - targets: ["redis-exporter:9121"]
+
+  - job_name: "qdrant"
+    static_configs:
+      - targets: ["qdrant:6333"]
+
+  - job_name: "minio"
+    static_configs:
+      - targets: ["minio:9000"]

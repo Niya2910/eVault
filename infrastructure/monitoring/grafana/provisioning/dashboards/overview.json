@@ -1,0 +1,46 @@
+apiVersion: 1
+
+providers:
+  - name: "JusticeChain OS"
+    orgId: 1
+    folder: ""
+    type: file
+    disableDeletion: false
+    editable: true
+    options:
+      path: /etc/grafana/provisioning/dashboards
+
+dashboards:
+  - name: "JusticeChain OS Overview"
+    uid: justicechain-overview
+    title: "JusticeChain OS Overview"
+    tags: ["justicechain"]
+    timezone: "browser"
+    schemaVersion: 38
+    panels:
+      - title: "Service Health"
+        type: "stat"
+        datasource:
+          type: "prometheus"
+          uid: "prometheus"
+        targets:
+          - expr: 'up'
+            legendFormat: "{{job}}"
+        gridPos:
+          h: 8
+          w: 24
+          x: 0
+          y: 0
+      - title: "Request Rate"
+        type: "timeseries"
+        datasource:
+          type: "prometheus"
+          uid: "prometheus"
+        targets:
+          - expr: 'rate(http_requests_total[5m])'
+            legendFormat: "{{service}}"
+        gridPos:
+          h: 8
+          w: 24
+          x: 0
+          y: 8

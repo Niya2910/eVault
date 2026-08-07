@@ -1,0 +1,3 @@
+"""Shared domain models for JusticeChain OS."""
+
+# TODO: Repository foundation phase only. Module contents defined in a later packet.

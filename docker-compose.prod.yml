@@ -1,0 +1,35 @@
+# JusticeChain OS - Production Compose Overlay
+# Merge with docker-compose.yml: docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+# Considered a placeholder; resource-limit values to be confirmed per environment.
+
+version: "3.9"
+
+services:
+  postgres:
+    restart: unless-stopped
+    # TODO: Define production resource limits and backups.
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+  redis:
+    restart: unless-stopped
+
+  minio:
+    restart: unless-stopped
+
+  qdrant:
+    restart: unless-stopped
+
+  gateway:
+    restart: unless-stopped
+    environment:
+      - ENVIRONMENT=production
+      - DEBUG=false
+
+  # NOTE: production service overlays intentionally minimal; env/secrets via orchestrator.
+
+volumes:
+  postgres_data:
+  redis_data:
+  minio_data:
+  qdrant_data:

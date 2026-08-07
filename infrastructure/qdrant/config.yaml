@@ -1,0 +1,12 @@
+# JusticeChain OS Qdrant configuration (dev baseline)
+
+storage:
+  snapshots_path: /qdrant/snapshots
+
+service:
+  enable_tls: false
+  host: 0.0.0.0
+  http_port: 6333
+  grpc_port: 6334
+
+# TODO: Define vector collection schemas and indexing strategy in a later packet.
