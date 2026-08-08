@@ -213,6 +213,8 @@ Seeded demo personas: `admin`, `judge`, `lawyer`, `citizen`
 - Live HTTP E2E `MISSION003_E2E_OK`: login -> upload anchor (hash + transaction
   ID) -> list -> integrity snapshot -> verify `VERIFIED` -> audit newest-first ->
   unauth `/api/assets` -> 401.
+- **Shipped**: commit `e50f07d` `feat(blockchain): implement Mission-003
+  integrity verification and audit trail` on `main`, pushed to GitHub.
 
 ---
 [End of Mission-003 ledger]
