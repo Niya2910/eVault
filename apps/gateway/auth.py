@@ -39,8 +39,34 @@ def require_bearer(
     return token
 
 
+def _user_id_of(token: str) -> str | None:
+    """Decode role claims locally (signature already validated) for headers."""
+    secret = get_gateway_settings().jwt_secret
+    try:
+        payload = jwt.decode(token, secret, algorithms=["HS256"], options={"verify_exp": True})
+        return str(payload.get("user_id")) if payload.get("user_id") else None
+    except jwt.PyJWTError:
+        return None
+
+
 def get_bearer_header(bearer: str = Depends(require_bearer)) -> dict[str, str]:
     return {"Authorization": f"Bearer {bearer}"}
 
 
-__all__ = ["get_bearer_header", "require_bearer"]
+def get_actor_id(bearer: str = Depends(require_bearer)) -> str:
+    """Return the acting user's id (for audit), defaulting to anonymous."""
+    return _user_id_of(bearer) or "anonymous"
+
+
+def get_actor_header(
+    bearer: str = Depends(require_bearer),
+) -> dict[str, str]:
+    return {"X-Actor-User-Id": _user_id_of(bearer) or "anonymous"}
+
+
+__all__ = [
+    "get_actor_header",
+    "get_actor_id",
+    "get_bearer_header",
+    "require_bearer",
+]

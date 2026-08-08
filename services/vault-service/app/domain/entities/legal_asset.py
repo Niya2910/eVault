@@ -10,6 +10,14 @@ class AssetStatus(StrEnum):
     ENCRYPTED = "ENCRYPTED"
     STORED = "STORED"
     FAILED = "FAILED"
+    TRUST_REGISTRATION_FAILED = "TRUST_REGISTRATION_FAILED"
+
+
+class IntegrityStatus(StrEnum):
+    PENDING = "PENDING"
+    REGISTERED = "REGISTERED"
+    VERIFIED = "VERIFIED"
+    FAILED = "FAILED"
 
 
 class LegalAsset:
@@ -29,6 +37,10 @@ class LegalAsset:
         created_at: datetime | None = None,
         updated_at: datetime | None = None,
         status: AssetStatus = AssetStatus.STORED,
+        content_hash: str | None = None,
+        asset_version: int = 1,
+        transaction_id: str | None = None,
+        integrity_status: IntegrityStatus = IntegrityStatus.PENDING,
     ) -> None:
         now = datetime.now(UTC)
         self.asset_id = asset_id or uuid4()
@@ -42,6 +54,10 @@ class LegalAsset:
         self.created_at = created_at or now
         self.updated_at = updated_at or now
         self.status = status
+        self.content_hash = content_hash
+        self.asset_version = asset_version
+        self.transaction_id = transaction_id
+        self.integrity_status = integrity_status
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -56,4 +72,8 @@ class LegalAsset:
             "storage_key": self.storage_key,
             "encryption_algorithm": self.encryption_algorithm,
             "status": self.status.value,
+            "content_hash": self.content_hash,
+            "asset_version": self.asset_version,
+            "transaction_id": self.transaction_id,
+            "integrity_status": self.integrity_status.value,
         }

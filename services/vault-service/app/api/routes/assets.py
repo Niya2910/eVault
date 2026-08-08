@@ -2,10 +2,15 @@
 
 from io import BytesIO
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile, status
 
-from app.dependencies.assets import get_asset_repository, get_asset_upload_service
+from app.dependencies.assets import (
+    get_asset_repository,
+    get_asset_upload_service,
+    get_asset_verification_service,
+)
 from app.domain.exceptions import (
+    AssetNotFoundError,
     EncryptionError,
     FileTooLargeError,
     StorageError,
@@ -15,6 +20,7 @@ from app.infrastructure.repositories.in_memory_asset_repository import (
     InMemoryAssetRepository,
 )
 from app.services.asset_upload_service import AssetUploadService
+from app.services.asset_verification_service import AssetVerificationService
 
 router = APIRouter(prefix="/assets", tags=["assets"])
 
@@ -25,7 +31,7 @@ async def upload_asset(
     file: UploadFile = File(...),
     owner_id: str = Form(default="anonymous"),
 ) -> dict[str, object]:
-    """Accept a multipart file, AES-256-GCM encrypt, store, and return metadata.
+    """Accept a multipart file, hash + AES-256-GCM encrypt, store, and anchor trust.
 
     Errors: 400 unsupported type, 413 too large, 500 encryption/storage failure.
     """
@@ -77,6 +83,50 @@ async def get_asset(
     if asset is None:
         raise HTTPException(status_code=404, detail=f"asset not found: {asset_id}")
     return asset.to_dict()
+
+
+@router.get("/{asset_id}/integrity")
+async def get_integrity(
+    asset_id: str,
+    repository: InMemoryAssetRepository = Depends(get_asset_repository),
+) -> dict[str, object]:
+    """Return the current cryptographic integrity snapshot for an asset."""
+    asset = repository.find_by_id(asset_id)
+    if asset is None:
+        raise HTTPException(status_code=404, detail=f"asset not found: {asset_id}")
+    return {
+        "asset_id": asset_id,
+        "content_hash": asset.content_hash,
+        "asset_version": asset.asset_version,
+        "transaction_id": asset.transaction_id,
+        "integrity_status": asset.integrity_status.value,
+        "algorithm": "SHA-256",
+    }
+
+
+@router.post("/{asset_id}/verify")
+async def verify_asset(
+    asset_id: str,
+    verifier: AssetVerificationService = Depends(get_asset_verification_service),
+    actor_user_id: str = Header(default="anonymous", alias="X-Actor-User-Id"),
+) -> dict[str, object]:
+    """Recompute the content hash and compare it against the demo ledger record."""
+    try:
+        result = verifier.verify(asset_id=asset_id, actor_user_id=actor_user_id or "anonymous")
+    except AssetNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except StorageError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    return result.to_dict()
+
+
+@router.get("/{asset_id}/audit")
+async def get_audit_trail(
+    asset_id: str,
+    verifier: AssetVerificationService = Depends(get_asset_verification_service),
+) -> dict[str, object]:
+    """Return the append-only audit trail for an asset, newest first."""
+    return {"asset_id": asset_id, "events": verifier.audit.history(asset_id)}
 
 
 async def _read_capped(file: UploadFile, max_bytes: int) -> bytes:

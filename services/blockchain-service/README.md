@@ -1,21 +1,30 @@
 # Blockchain Service
 
-Identity management service for JusticeChain OS.
+Demo blockchain integrity ledger for JusticeChain OS.
 
 ## Overview
 
-Handles user authentication, authorization, and identity management for the eVault system.
+Hosts an append-only integrity ledger (`DemoLedgerAdapter`) that anchors the
+SHA-256 content hash of each uploaded legal asset as a committed record with a
+deterministic transaction ID. There is **no real Hyperledger Fabric** — the
+ledger is an in-memory demo behind a `BlockchainAdapter` contract so a real
+distributed ledger can be swapped in later.
 
 ## Features
 
-- User registration and management
-- Role-based access control (RBAC)
-- JWT token management
-- Session management
+- `POST /ledger/records` — commit a content hash (asset_id, content_hash, owner_id, asset_version)
+- `GET /ledger/records/{asset_id}` — read the committed record (404 if absent)
+- `POST /ledger/records/{asset_id}/verify` — compare a candidate hash against the record
+- Deterministic transaction IDs derived from asset + content + version
 
 ## API Endpoints
 
-- `GET /health` - Health check endpoint
+- `GET /health` — health check
+- `GET /version` — service version
+- `GET /info` — service metadata (includes `ledger` name)
+- `POST /ledger/records` — register a record
+- `GET /ledger/records/{asset_id}` — fetch a record
+- `POST /ledger/records/{asset_id}/verify` — verify a hash
 
 ## Development
 
@@ -33,7 +42,7 @@ pytest
 ruff check .
 
 # Type check
-mypy .
+mypy app
 ```
 
 ## Docker
@@ -50,8 +59,4 @@ docker run -p 8000:8000 blockchain-service
 
 Environment variables (see `.env.example`):
 
-- `DATABASE_URL` - PostgreSQL connection string
-- `REDIS_URL` - Redis connection string
-- `SECRET_KEY` - JWT secret key
-- `ALGORITHM` - JWT algorithm (default: HS256)
-- `ACCESS_TOKEN_EXPIRE_MINUTES` - Token expiry (default: 30)
+- `LEDGER_NAME` - identifier for the demo ledger (default: `demo-ledger-v1`)

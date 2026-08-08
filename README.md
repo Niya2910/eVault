@@ -69,8 +69,8 @@ cd justicechain-os
 # Copy environment template
 cp .env.example .env
 
-# Start Mission-000 + 001 services (gateway, identity, vault + minio, web)
-docker compose up -d minio gateway identity-service vault-service web
+# Start Mission-000 + 001 + 002 + 003 services (gateway, identity, vault, blockchain, web)
+docker compose up -d minio blockchain-service vault-service gateway identity-service web
 
 # Gateway aggregates downstream status
 curl http://localhost:8000/platform/status
@@ -139,6 +139,33 @@ Auth endpoints (proxied through the gateway at `/api/auth/*`): `POST /auth/login
 `role`, `organization_id` (nullable), `iat`, and `exp` (8-hour TTL). Passwords
 are bcrypt-hashed. `JWT_SECRET` comes from the environment for both the identity
 service and the gateway.
+
+### Mission-003 (Blockchain Integrity & Audit Vertical Slice)
+
+- **Blockchain Service** (`services/blockchain-service`) hosts an append-only
+  **Demo Blockchain Ledger** (`DemoLedgerAdapter`) behind a `BlockchainAdapter`
+  contract — no real Hyperledger Fabric. It anchors the SHA-256 hash of each
+  uploaded asset as a committed record with a deterministic transaction ID
+  (`POST /ledger/records`, `GET /ledger/records/{asset_id}`,
+  `POST /ledger/records/{asset_id}/verify`).
+- **Vault upload pipeline** now computes the SHA-256 hash over the original
+  (unencrypted) bytes **before** AES-256-GCM encryption, stores them, then
+  registers the hash on the ledger. The response includes `content_hash`,
+  `transaction_id`, and `integrity_status`. If ledger registration fails the
+  asset stays stored and encrypted with `status=TRUST_REGISTRATION_FAILED`.
+- **Verification flow**: `POST /api/assets/{asset_id}/verify` decrypts the stored
+  blob, recomputes SHA-256, and compares it to the ledger record, returning
+  `VERIFIED`, `FAILED`, or `NOT_REGISTERED` (audit events recorded for each).
+- **Trust UI** (`/dashboard/upload`): every asset row shows an Integrity Status
+(Pending Trust / Registered / Verified / Integrity Failed), a `[ Verify Integrity ]`
+  action (JUDGE role), a `[ View Audit Trail ]` action, and a trust
+  result card displaying the SHA-256 and transaction ID. The ledger is clearly
+  labeled "Demo Blockchain Ledger".
+- **Audit trails** are append-only (`ASSET_UPLOADED`, `INTEGRITY_REGISTERED`,
+  `INTEGRITY_VERIFIED`, `INTEGRITY_FAILED`), newest first, at
+  `GET /api/assets/{asset_id}/audit`. The gateway forwards the verified actor id
+  (`X-Actor-User-Id`) so each event records who performed the action.
+- All Mission-003 gateway routes require a valid bearer token (`401` otherwise).
 
 ### Local Development (Python Services)
 

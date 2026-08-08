@@ -140,4 +140,79 @@ Seeded demo personas: `admin`, `judge`, `lawyer`, `citizen`
 `Citizen@123`) with roles `ADMIN` / `JUDGE` / `LAWYER` / `CITIZEN`.
 
 ---
-[End of Mission-002 ledger]
+
+## Mission-003 (Blockchain Integrity & Audit Vertical Slice)
+
+### Scope
+
+- **Blockchain Service** (scaffold -> implemented): hosts the demo integrity
+  ledger (`DemoLedgerAdapter`) behind a `BlockchainAdapter` contract. No real
+  Hyperledger Fabric — UI labels it "Demo Blockchain Ledger". SHA-256 hashes of
+  original (pre-encryption) bytes are anchored as committed records with
+  deterministic transaction IDs.
+- **Vault Service**: upload pipeline now `validate -> SHA-256 hash -> AES-256-GCM
+  encrypt -> store -> save metadata -> register on ledger -> record audit`.
+  Integrity verification decrypts the stored blob, recomputes SHA-256, and
+  compares to the ledger record (VERIFIED / FAILED / NOT_REGISTERED). In-memory
+  append-only audit engine.
+- **Gateway**: proxies the new integrity/verify/audit routes with mandatory
+  bearer-token enforcement and forwards `X-Actor-User-Id` for auditing.
+- **Web**: assets table Integrity Status column, `[ Verify Integrity ]` +
+  `[ View Audit Trail ]` actions, trust result card, audit modal timeline.
+
+### Inter-Service Connectivity (new)
+
+| From | To | URL (default) | Env Var |
+|------|----|----------------|---------|
+| Vault | Blockchain | `http://blockchain-service:8000` | `BLOCKCHAIN_SERVICE_URL` |
+| Gateway | Vault (proxy) | `http://vault-service:8000` | `VAULT_SERVICE_URL` |
+| Gateway | Identity (proxy) | `http://identity-service:8000` | `IDENTITY_SERVICE_URL` |
+
+### New Endpoints
+
+| Service | Endpoint | Behavior |
+|---------|----------|----------|
+| Blockchain | `POST /ledger/records` | commit `{asset_id, content_hash, owner_id, asset_version}` -> record |
+| Blockchain | `GET /ledger/records/{asset_id}` | read committed record or 404 |
+| Blockchain | `POST /ledger/records/{asset_id}/verify` | compare candidate hash -> `{registered, verified, record}` |
+| Vault | `POST /assets/{asset_id}/verify` | decrypt + recompute SHA-256 + ledger compare -> VERIFIED/FAILED/NOT_REGISTERED + audit event |
+| Vault | `GET /assets/{asset_id}/integrity` | `{content_hash, asset_version, transaction_id, integrity_status, algorithm}` |
+| Vault | `GET /assets/{asset_id}/audit` | newest-first audit events |
+| Gateway | `POST /api/assets/{asset_id}/verify` | JWT-guarded proxy + `X-Actor-User-Id` |
+| Gateway | `GET /api/assets/{asset_id}/integrity` | JWT-guarded proxy |
+| Gateway | `GET /api/assets/{asset_id}/audit` | JWT-guarded proxy |
+
+### Audit Event Schema
+
+`{event_id, event_type, actor_user_id, asset_id, timestamp, metadata}` with
+`ASSET_UPLOADED`, `INTEGRITY_REGISTERED`, `INTEGRITY_VERIFIED`,
+`INTEGRITY_FAILED`; newest-first retrieval.
+
+### New Decisions
+
+- **0011** - Content hashing is over original unencrypted bytes using SHA-256,
+  computed before AES-256-GCM, so the ledger anchors plaintext, never ciphertext.
+- **0012** - Ledger registration is best-effort: if the Blockchain Service is
+  unreachable the asset remains stored/encrypted but `status` becomes
+  `TRUST_REGISTRATION_FAILED`.
+- **0013** - The Blockchain Service hosts an in-memory append-only demo ledger
+  behind `BlockchainAdapter`; a real distributed ledger can be swapped in
+  without changing Vault/Gateway code.
+- **0014** - Audit trails are append-only in-memory events keyed by asset ID;
+  the gateway forwards the verified actor identity (`X-Actor-User-Id`) so the
+  Vault records who performed each action without re-parsing JWTs.
+
+### Status
+
+- Blockchain: 11 tests; ruff clean; mypy clean (13 files).
+- Vault: 40 tests (33 + 7 integrity); ruff clean; mypy clean (34 files).
+- Gateway: 27 tests (20 + 7 new proxy routes); ruff clean; mypy clean.
+- Web: 25 node helper tests; `next build` OK (7 routes).
+- Docker Compose: validated via PyYAML; `vault-service` wired to
+  `BLOCKCHAIN_SERVICE_URL=http://blockchain-service:8000` (demo ledger, no PG/Redis deps).
+- Live HTTP E2E `MISSION003_E2E_OK`: login -> upload anchor (hash + transaction
+  ID) -> list -> integrity snapshot -> verify `VERIFIED` -> audit newest-first ->
+  unauth `/api/assets` -> 401.
+
+---
+[End of Mission-003 ledger]

@@ -120,9 +120,12 @@ services:
       - MINIO_BUCKET=justicechain-assets
       - ENCRYPTION_KEY=justicechain-dev-encryption-key-change-me
       - MAX_UPLOAD_BYTES=26214400
+      - BLOCKCHAIN_SERVICE_URL=http://blockchain-service:8000
     depends_on:
       minio:
         condition: service_healthy
+      blockchain-service:
+        condition: service_started
     networks:
       - justicechain-network
 
@@ -151,13 +154,7 @@ services:
       - "8003:8000"
     environment:
       - ENVIRONMENT=development
-      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/justicechain
-      - REDIS_URL=redis://redis:6379/0
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
+      - LEDGER_NAME=demo-ledger-v1
     networks:
       - justicechain-network
 

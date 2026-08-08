@@ -11,15 +11,14 @@ import {
   errorMessageFor,
 } from "../../../lib/assets.mjs";
 import {
-  canDelete,
   canUpload,
   canVerify,
   canViewAll,
-  clearToken,
   getToken,
   getUser,
   isAuthenticated,
 } from "../../../lib/auth.mjs";
+import { trustLabel, trustColor, verifyMessage } from "../../../lib/trust.mjs";
 
 const GATEWAY_URL = process.env.NEXT_PUBLIC_GATEWAY_URL || "http://localhost:8000";
 
@@ -35,12 +34,35 @@ type Asset = {
   status: string;
   mime_type: string;
   owner_id?: string;
+  integrity_status?: string;
+  content_hash?: string | null;
+  transaction_id?: string | null;
 };
 
 type User = {
   email?: string;
   role: string;
   user_id?: string;
+};
+
+type VerifyResult = {
+  status: string;
+  expected_hash?: string | null;
+  actual_hash?: string | null;
+  verified_at?: string;
+  record?: {
+    transaction_id?: string;
+    timestamp?: string;
+  } | null;
+};
+
+type AuditEvent = {
+  event_id: string;
+  event_type: string;
+  actor_user_id: string;
+  asset_id: string;
+  timestamp: string;
+  metadata?: Record<string, unknown>;
 };
 
 type UploadState =
@@ -58,6 +80,10 @@ export default function UploadDashboard() {
   });
   const [dragActive, setDragActive] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const [verifyResult, setVerifyResult] = useState<VerifyResult | null>(null);
+  const [auditOpen, setAuditOpen] = useState(false);
+  const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([]);
+  const [auditAsset, setAuditAsset] = useState<Asset | null>(null);
 
   useEffect(() => {
     if (!isAuthenticated()) {
@@ -67,7 +93,7 @@ export default function UploadDashboard() {
     setUser(getUser());
   }, [router]);
 
-const refreshAssets = useCallback(async () => {
+  const refreshAssets = useCallback(async () => {
     const token = getToken();
     if (!token) return;
     try {
@@ -77,9 +103,10 @@ const refreshAssets = useCallback(async () => {
       const data = await response.json();
       const currentUser = getUser();
       const raw = Array.isArray(data) ? data : [];
-      const visible = currentUser && !canViewAll(currentUser.role)
-        ? raw.filter((asset: Asset) => asset.owner_id === currentUser.user_id)
-        : raw;
+      const visible =
+        currentUser && !canViewAll(currentUser.role)
+          ? raw.filter((asset: Asset) => asset.owner_id === currentUser.user_id)
+          : raw;
       setAssets(visible);
     } catch {
       setAssets([]);
@@ -160,6 +187,46 @@ const refreshAssets = useCallback(async () => {
     if (file) uploadFile(file);
   }
 
+  async function verifyIntegrity(asset: Asset): Promise<void> {
+    const token = getToken();
+    if (!token) return;
+    try {
+      const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
+      const response = await fetch(`${GATEWAY_URL}/api/assets/${asset.asset_id}/verify`, {
+        method: "POST",
+        headers,
+      });
+      if (!response.ok) throw new Error(`verify responded ${response.status}`);
+      setVerifyResult((await response.json()) as VerifyResult);
+      void refreshAssets();
+    } catch {
+      setVerifyResult({
+        status: "ERROR",
+        actual_hash: null,
+      });
+    }
+  }
+
+  async function openAudit(asset: Asset): Promise<void> {
+    const token = getToken();
+    if (!token) return;
+    try {
+      const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
+      const response = await fetch(`${GATEWAY_URL}/api/assets/${asset.asset_id}/audit`, {
+        headers,
+      });
+      if (!response.ok) throw new Error(`audit responded ${response.status}`);
+      const body = (await response.json()) as { events: AuditEvent[] };
+      setAuditEvents(Array.isArray(body.events) ? body.events : []);
+      setAuditAsset(asset);
+      setAuditOpen(true);
+    } catch {
+      setAuditEvents([]);
+      setAuditAsset(asset);
+      setAuditOpen(true);
+    }
+  }
+
   return (
     <main
       style={{
@@ -170,19 +237,32 @@ const refreshAssets = useCallback(async () => {
         fontFamily: "system-ui, sans-serif",
       }}
     >
-      <h1 style={{ marginTop: 0 }}>Vault — Encrypted Upload</h1>
-      <p style={{ opacity: 0.7, marginTop: -8 }}>
-        {user ? (
-          <>
-            Signed in as {user.email} ({user.role}).{" "}
-            {canUpload(user.role)
-              ? "Files are AES-256-GCM encrypted before storage. Accepted: PDF, DOCX, PNG, JPG (max 25 MB)."
-              : `Role ${user.role} cannot upload assets; this view is read-only.`}
-          </>
-        ) : (
-          "Loading profile…"
-        )}
-      </p>
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "flex-start",
+        }}
+      >
+        <div>
+          <h1 style={{ marginTop: 0 }}>Vault — Encrypted Upload</h1>
+          <p style={{ opacity: 0.7, marginTop: -8 }}>
+            {user ? (
+              <>
+                Signed in as {user.email} ({user.role}).{" "}
+                {canUpload(user.role)
+                  ? "Files are AES-256-GCM encrypted before storage. Accepted: PDF, DOCX, PNG, JPG (max 25 MB)."
+                  : `Role ${user.role} cannot upload assets; this view is read-only.`}
+              </>
+            ) : (
+              "Loading profile…"
+            )}
+          </p>
+        </div>
+        <button onClick={() => router.push("/dashboard")} style={ghostButton}>
+          Platform status
+        </button>
+      </div>
 
       {/* Dropzone — only for roles that can upload */}
       {user && canUpload(user.role) ? (
@@ -242,9 +322,17 @@ const refreshAssets = useCallback(async () => {
         </div>
       )}
 
+      {/* Trust verification result card */}
+      {verifyResult && (
+        <TrustCard result={verifyResult} onClose={() => setVerifyResult(null)} />
+      )}
+
       {/* Asset list */}
       <section style={{ marginTop: "2rem" }}>
         <h2>Stored Assets</h2>
+        <p style={{ opacity: 0.6, fontSize: "0.85rem" }}>
+          Integrity is anchored to a Demo Blockchain Ledger (SHA-256 + transaction ID).
+        </p>
         {assets.length === 0 ? (
           <p style={{ opacity: 0.6 }}>No assets stored yet.</p>
         ) : (
@@ -256,15 +344,13 @@ const refreshAssets = useCallback(async () => {
                 <th>Size</th>
                 <th>Created</th>
                 <th>Status</th>
+                <th>Integrity</th>
                 <th>Actions</th>
               </tr>
             </thead>
             <tbody>
               {assets.map((asset) => (
-                <tr
-                  key={asset.asset_id}
-                  style={{ borderTop: "1px solid #334155" }}
-                >
+                <tr key={asset.asset_id} style={{ borderTop: "1px solid #334155" }}>
                   <td>{asset.asset_name}</td>
                   <td>{asset.asset_type}</td>
                   <td>{formatBytes(asset.file_size)}</td>
@@ -280,17 +366,28 @@ const refreshAssets = useCallback(async () => {
                     </span>
                   </td>
                   <td>
-                    <button style={ghostButton}>View</button>{" "}
-                    {user && canDelete(user.role) && (
-                      <button disabled style={disabledButton}>
-                        Delete
+                    <span
+                      style={{
+                        color: trustColor(
+                          asset.integrity_status || asset.status,
+                        ),
+                        textTransform: "uppercase",
+                      }}
+                    >
+                      {trustLabel(asset.integrity_status || asset.status)}
+                    </span>
+                  </td>
+                  <td>
+                    <div style={{ display: "flex", gap: "0.5rem" }}>
+                      {user && canVerify(user.role) && (
+                        <button style={ghostButton} onClick={() => verifyIntegrity(asset)}>
+                          Verify Integrity
+                        </button>
+                      )}
+                      <button style={ghostButton} onClick={() => openAudit(asset)}>
+                        View Audit Trail
                       </button>
-                    )}
-                    {user && canVerify(user.role) && (
-                      <button disabled style={disabledButton}>
-                        Verify
-                      </button>
-                    )}
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -298,7 +395,116 @@ const refreshAssets = useCallback(async () => {
           </table>
         )}
       </section>
+
+      {/* Audit trail modal */}
+      {auditOpen && auditAsset && (
+        <div style={modalBackdrop} onClick={() => setAuditOpen(false)}>
+          <div style={modalPanel} onClick={(e) => e.stopPropagation()}>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+              }}
+            >
+              <h3 style={{ margin: 0 }}>
+                Audit Trail — {auditAsset.asset_name}
+              </h3>
+              <button style={ghostButton} onClick={() => setAuditOpen(false)}>
+                Close
+              </button>
+            </div>
+            {auditEvents.length === 0 ? (
+              <p style={{ opacity: 0.6 }}>No audit events recorded.</p>
+            ) : (
+              <ul style={{ listStyle: "none", padding: 0 }}>
+                {auditEvents.map((event) => (
+                  <li
+                    key={event.event_id}
+                    style={{
+                      border: "1px solid #334155",
+                      borderRadius: "8px",
+                      padding: "0.6rem 0.9rem",
+                      marginTop: "0.5rem",
+                      background: "#1e293b",
+                    }}
+                  >
+                    <div style={{ fontWeight: 600 }}>{event.event_type}</div>
+                    <div style={{ opacity: 0.7, fontSize: "0.85rem" }}>
+                      {event.actor_user_id} · {formatDate(event.timestamp)}
+                    </div>
+                    {event.metadata && (
+                      <pre
+                        style={{
+                          fontSize: "0.75rem",
+                          opacity: 0.6,
+                          overflowX: "auto",
+                          margin: "0.3rem 0 0",
+                        }}
+                      >
+                        {JSON.stringify(event.metadata, null, 2)}
+                      </pre>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      )}
     </main>
+  );
+}
+
+function TrustCard({
+  result,
+  onClose,
+}: {
+  result: VerifyResult;
+  onClose: () => void;
+}) {
+  const isBad = result.status === "FAILED" || result.status === "NOT_REGISTERED";
+  const accent = isBad ? "#ef4444" : "#22c55e";
+  return (
+    <div
+      style={{
+        marginTop: "1rem",
+        border: `1px solid ${accent}`,
+        borderRadius: "8px",
+        padding: "1rem",
+        background: "#1e293b",
+      }}
+    >
+      <div style={{ display: "flex", justifyContent: "space-between" }}>
+        <strong style={{ color: accent }}>
+          {result.status === "VERIFIED"
+            ? "Integrity Verified"
+            : result.status === "NOT_REGISTERED"
+              ? "Not Registered on Ledger"
+              : "Integrity Failed"}
+        </strong>
+        <button style={ghostButton} onClick={onClose}>
+          Close
+        </button>
+      </div>
+      <p style={{ margin: "0.5rem 0" }}>{verifyMessage(result.status)}</p>
+      {result.status === "VERIFIED" && (
+        <div style={{ fontSize: "0.8rem", opacity: 0.8 }}>
+          <div>
+            SHA-256: <code>{result.actual_hash}</code>
+          </div>
+          <div>
+            Transaction ID: <code>{result.record?.transaction_id}</code>
+          </div>
+          {result.verified_at && <div>Verified: {formatDate(result.verified_at)}</div>}
+        </div>
+      )}
+      {result.status === "FAILED" && (
+        <p style={{ color: accent, fontWeight: 600 }}>
+          The current file does not match the registered cryptographic record.
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -333,16 +539,6 @@ const ghostButton = {
   cursor: "pointer",
 } as const;
 
-const disabledButton = {
-  background: "none",
-  border: "1px solid #334155",
-  color: "#475569",
-  borderRadius: "6px",
-  padding: "0.3rem 0.8rem",
-  cursor: "not-allowed",
-  fontSize: "0.85rem",
-} as const;
-
 const progressTrack = {
   background: "#1e293b",
   borderRadius: "6px",
@@ -354,4 +550,25 @@ const progressFill = {
   background: "#38bdf8",
   height: "100%",
   transition: "width 0.2s ease",
+} as const;
+
+const modalBackdrop = {
+  position: "fixed",
+  inset: 0,
+  background: "rgba(2, 6, 23, 0.7)",
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  zIndex: 50,
+} as const;
+
+const modalPanel = {
+  background: "#0f172a",
+  border: "1px solid #334155",
+  borderRadius: "12px",
+  padding: "1.2rem",
+  width: "560px",
+  maxWidth: "90vw",
+  maxHeight: "80vh",
+  overflowY: "auto",
 } as const;

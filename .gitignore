@@ -16,6 +16,8 @@ parts/
 sdist/
 var/
 wheels/
+!apps/web/lib/
+!apps/web/lib/**
 *.egg-info/
 .installed.cfg
 *.egg

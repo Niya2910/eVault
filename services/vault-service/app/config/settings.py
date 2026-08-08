@@ -25,6 +25,9 @@ class VaultSettings(BaseSettings):
     )
     max_upload_bytes: int = Field(default=25 * 1024 * 1024, alias="MAX_UPLOAD_BYTES")
 
+    blockchain_service_url: str = Field(default="", alias="BLOCKCHAIN_SERVICE_URL")
+    blockchain_timeout_seconds: float = Field(default=5.0, alias="BLOCKCHAIN_TIMEOUT_SECONDS")
+
 
 def get_vault_settings() -> VaultSettings:
     return VaultSettings()

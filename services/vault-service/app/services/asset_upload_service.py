@@ -1,11 +1,18 @@
-"""End-to-end asset upload pipeline service."""
+"""End-to-end asset upload pipeline service.
+
+Pipeline: validate -> SHA-256 hash (original bytes) -> AES-256-GCM encrypt ->
+store -> save metadata -> register content hash on the demo blockchain ledger ->
+record audit events.
+"""
 
 from pathlib import Path
 from typing import BinaryIO
 from uuid import uuid4
 
 from app.config.settings import get_vault_settings
-from app.domain.entities.legal_asset import AssetStatus, LegalAsset
+from app.domain.blockchain import BlockchainAdapter
+from app.domain.entities.asset_audit_event import AuditEventType
+from app.domain.entities.legal_asset import AssetStatus, IntegrityStatus, LegalAsset
 from app.domain.exceptions import (
     EncryptionError,
     FileTooLargeError,
@@ -14,7 +21,9 @@ from app.domain.exceptions import (
 )
 from app.domain.repositories.asset_repository import AssetRepository
 from app.infrastructure.storage.storage_adapter import StorageAdapter
+from app.services.audit_service import AuditService
 from app.services.encryption_service import EncryptionService
+from app.services.hash_service import HashService
 
 ALLOWED_EXTENSIONS = {".pdf", ".docx", ".png", ".jpg", ".jpeg"}
 ALLOWED_MIME_TYPES = {
@@ -31,7 +40,7 @@ class AssetMetadataService:
 
 
 class AssetUploadService:
-    """Coordinates validation, encryption (AES-256-GCM), storage, and metadata save."""
+    """Coordinates hashing, encryption, storage, metadata, and ledger commit."""
 
     def __init__(
         self,
@@ -39,12 +48,18 @@ class AssetUploadService:
         repository: AssetRepository,
         storage: StorageAdapter,
         encryption: EncryptionService,
+        blockchain: BlockchainAdapter,
+        hash_service: HashService,
+        audit: AuditService,
         metadata_service: AssetMetadataService | None = None,
         max_upload_bytes: int | None = None,
     ) -> None:
         self._repository = repository
         self._storage = storage
         self._encryption = encryption
+        self._blockchain = blockchain
+        self._hash = hash_service
+        self._audit = audit
         self._metadata = metadata_service or AssetMetadataService()
         self._max_upload_bytes = max_upload_bytes or get_vault_settings().max_upload_bytes
 
@@ -66,6 +81,7 @@ class AssetUploadService:
         content = data.read()
         self.validate(filename, mime_type, len(content))
 
+        content_hash = self._hash.sha256_hex(content)
         asset_id = uuid4()
         storage_key = f"{asset_id}/{filename}"
         asset = LegalAsset(
@@ -77,6 +93,15 @@ class AssetUploadService:
             storage_key=storage_key,
             encryption_algorithm=self._encryption.algorithm,
             status=AssetStatus.PENDING,
+            content_hash=content_hash,
+            asset_version=1,
+        )
+
+        self._audit.record(
+            event_type=AuditEventType.ASSET_UPLOADED,
+            actor_user_id=owner_id,
+            asset_id=str(asset.asset_id),
+            metadata={"status": asset.status.value, "content_hash": content_hash},
         )
 
         try:
@@ -95,6 +120,30 @@ class AssetUploadService:
 
         asset.storage_key = storage_key
         self._repository.save(asset)
+
+        try:
+            record = self._blockchain.register_integrity_record(
+                asset_id=str(asset.asset_id),
+                content_hash=content_hash,
+                owner_id=owner_id,
+                asset_version=asset.asset_version,
+            )
+            asset.transaction_id = record.transaction_id
+            asset.integrity_status = IntegrityStatus.REGISTERED
+            self._repository.save(asset)
+            self._audit.record(
+                event_type=AuditEventType.INTEGRITY_REGISTERED,
+                actor_user_id="vault",
+                asset_id=str(asset.asset_id),
+                metadata={
+                    "transaction_id": record.transaction_id,
+                    "content_hash": content_hash,
+                },
+            )
+        except Exception:
+            asset.status = AssetStatus.TRUST_REGISTRATION_FAILED
+            self._repository.save(asset)
+
         return asset
 
     @property
@@ -107,3 +156,6 @@ class AssetUploadService:
 
     def to_summary_dict(self, asset: LegalAsset) -> dict[str, object]:
         return self._metadata.to_summary_dict(asset)
+
+
+__all__ = ["AssetMetadataService", "AssetUploadService"]

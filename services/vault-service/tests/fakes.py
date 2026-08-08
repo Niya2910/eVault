@@ -1,7 +1,11 @@
-"""Test doubles for Vault service storage."""
+"""Test doubles for Vault service storage and blockchain ledger."""
+
+from datetime import UTC, datetime
+from hashlib import sha256
 
 from minio.error import S3Error
 
+from app.domain.blockchain import BlockchainAdapter, IntegrityRecord, LedgerStatus
 from app.domain.exceptions import StorageError
 from app.infrastructure.storage.storage_adapter import StorageAdapter
 
@@ -36,7 +40,7 @@ class FailingStorageAdapter(StorageAdapter):
     def upload(self, key: str, data: bytes, content_type: str = "application/octet-stream") -> None:
         raise StorageError("boom")
 
-    def download(self, key: str) -> None:
+    def download(self, key: str) -> bytes:
         raise StorageError("boom")
 
     def exists(self, key: str) -> bool:
@@ -47,6 +51,62 @@ class FailingStorageAdapter(StorageAdapter):
 
     def list_keys(self) -> list[str]:
         return []
+
+
+def _no_such_key(bucket: str, key: str) -> S3Error:
+    return S3Error(
+        response=None,
+        code="NoSuchKey",
+        message="Not found",
+        resource=f"/{bucket}/{key}",
+        request_id="fake",
+        host_id="fake",
+        bucket_name=bucket,
+        object_name=key,
+    )
+
+
+class FakeBlockchainAdapter(BlockchainAdapter):
+    """In-memory BlockchainAdapter that lets tests control registration."""
+
+    def __init__(self) -> None:
+        self._records: dict[str, IntegrityRecord] = {}
+        self.fail_next_register = False
+        self.register_calls: list[dict[str, object]] = []
+
+    def register_integrity_record(
+        self,
+        *,
+        asset_id: str,
+        content_hash: str,
+        owner_id: str,
+        asset_version: int,
+    ) -> IntegrityRecord:
+        if self.fail_next_register:
+            raise RuntimeError("simulated ledger outage")
+        digest = sha256(f"{asset_id}:{content_hash}:{asset_version}".encode()).hexdigest()
+        record = IntegrityRecord(
+            transaction_id=f"txn-{digest[:32]}",
+            asset_id=asset_id,
+            content_hash=content_hash,
+            owner_id=owner_id,
+            asset_version=asset_version,
+            timestamp=datetime.now(UTC),
+            status=LedgerStatus.COMMITTED,
+        )
+        self._records[asset_id] = record
+        self.register_calls.append(
+            {
+                "asset_id": asset_id,
+                "content_hash": content_hash,
+                "owner_id": owner_id,
+                "asset_version": asset_version,
+            }
+        )
+        return record
+
+    def get_integrity_record(self, asset_id: str) -> IntegrityRecord | None:
+        return self._records.get(asset_id)
 
 
 class _FakeResponse:
@@ -110,16 +170,3 @@ class RecordingMinioClient:
 
     def list_objects(self, bucket: str, recursive: bool = False) -> _FakeObjectList:
         return _FakeObjectList(list(self.objects.keys()))
-
-
-def _no_such_key(bucket: str, key: str) -> S3Error:
-    return S3Error(
-        response=None,
-        code="NoSuchKey",
-        message="Not Found",
-        resource=f"/{bucket}/{key}",
-        request_id="fake",
-        host_id="fake",
-        bucket_name=bucket,
-        object_name=key,
-    )

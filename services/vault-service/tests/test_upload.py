@@ -10,10 +10,15 @@ from app.domain.exceptions import FileTooLargeError, StorageError, UnsupportedFi
 from app.infrastructure.repositories.in_memory_asset_repository import (
     InMemoryAssetRepository,
 )
+from app.infrastructure.repositories.in_memory_audit_repository import (
+    InMemoryAuditRepository,
+)
 from app.main import app
 from app.services.asset_upload_service import AssetUploadService
+from app.services.audit_service import AuditService
 from app.services.encryption_service import EncryptionService
-from tests.fakes import FailingStorageAdapter, FakeStorageAdapter
+from app.services.hash_service import HashService
+from tests.fakes import FailingStorageAdapter, FakeBlockchainAdapter, FakeStorageAdapter
 
 KEY = b"0123456789abcdef0123456789abcdef"
 
@@ -24,7 +29,14 @@ def service() -> tuple[AssetUploadService, FakeStorageAdapter, InMemoryAssetRepo
     storage = FakeStorageAdapter()
     encryption = EncryptionService(KEY)
     return (
-        AssetUploadService(repository=repo, storage=storage, encryption=encryption),
+        AssetUploadService(
+            repository=repo,
+            storage=storage,
+            encryption=encryption,
+            blockchain=FakeBlockchainAdapter(),
+            hash_service=HashService(),
+            audit=AuditService(InMemoryAuditRepository()),
+        ),
         storage,
         repo,
     )
