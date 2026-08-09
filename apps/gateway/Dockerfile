@@ -10,7 +10,7 @@ COPY pyproject.toml .
 COPY ./shared ./shared
 COPY ./apps/gateway ./apps/gateway
 
-RUN pip install --no-cache-dir fastapi uvicorn[standard] pydantic-settings httpx python-json-logger PyJWT
+RUN pip install --no-cache-dir fastapi uvicorn[standard] pydantic-settings httpx python-json-logger PyJWT python-multipart
 
 EXPOSE 8000
 

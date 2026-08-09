@@ -20,9 +20,8 @@ CREATE SCHEMA IF NOT EXISTS integration;
 CREATE SCHEMA IF NOT EXISTS notification;
 CREATE SCHEMA IF NOT EXISTS analytics;
 
--- Grant usage on schemas to postgres user
-GRANT USAGE ON ALL SCHEMAS IN DATABASE justicechain TO postgres;
-GRANT CREATE ON ALL SCHEMAS IN DATABASE justicechain TO postgres;
+-- Grant usage and create permissions on each service schema
+GRANT USAGE, CREATE ON SCHEMA identity, vault, blockchain, trust, workflow, ai, search, audit, policy, integration, notification, analytics TO postgres;
 
 -- Set default search path
 ALTER DATABASE justicechain SET search_path TO public, identity, vault, blockchain, trust, workflow, ai, search, audit, policy, integration, notification, analytics;
