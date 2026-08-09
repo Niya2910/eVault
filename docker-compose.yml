@@ -19,6 +19,19 @@ services:
     networks:
       - justicechain-network
 
+  migrations:
+    build:
+      context: .
+      dockerfile: infrastructure/postgres/Dockerfile
+    container_name: justicechain-migrations
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://postgres:postgres@postgres:5432/justicechain
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - justicechain-network
+
   redis:
     image: redis:7-alpine
     container_name: justicechain-redis
@@ -97,6 +110,13 @@ services:
     environment:
       - ENVIRONMENT=development
       - JWT_SECRET=justicechain-dev-jwt-secret-change-me
+      - PERSISTENCE_BACKEND=postgres
+      - DATABASE_URL=postgresql+asyncpg://postgres:postgres@postgres:5432/justicechain
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrations:
+        condition: service_completed_successfully
     networks:
       - justicechain-network
 
@@ -116,11 +136,17 @@ services:
       - ENCRYPTION_KEY=justicechain-dev-encryption-key-change-me
       - MAX_UPLOAD_BYTES=26214400
       - BLOCKCHAIN_SERVICE_URL=http://blockchain-service:8000
+      - PERSISTENCE_BACKEND=postgres
+      - DATABASE_URL=postgresql+asyncpg://postgres:postgres@postgres:5432/justicechain
     depends_on:
       minio:
         condition: service_healthy
       blockchain-service:
         condition: service_started
+      postgres:
+        condition: service_healthy
+      migrations:
+        condition: service_completed_successfully
     networks:
       - justicechain-network
 

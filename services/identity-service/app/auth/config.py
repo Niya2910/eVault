@@ -19,6 +19,9 @@ class AuthSettings(BaseSettings):
     access_token_ttl_hours: int = 8
     auth_cookie_name: str = "justicechain_session"
 
+    persistence_backend: str = "memory"
+    database_url: str = ""
+
 
 def get_auth_settings() -> AuthSettings:
     return AuthSettings()

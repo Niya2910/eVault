@@ -71,6 +71,8 @@ Environment variables:
 - `MINIO_BUCKET` (default `justicechain-assets`)
 - `ENCRYPTION_KEY` (dev fallback provided)
 - `MAX_UPLOAD_BYTES` (default 25 MB)
+- `PERSISTENCE_BACKEND` - `memory` (default, dev) or `postgres` (durable assets/audit/integrity)
+- `DATABASE_URL` - asyncpg URL required when `PERSISTENCE_BACKEND=postgres`
 
 ## Development
 

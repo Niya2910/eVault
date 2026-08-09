@@ -121,7 +121,8 @@ docker run -p 8000:8000 identity-service
 
 Environment variables (see `.env.example`):
 
-- `DATABASE_URL` - PostgreSQL connection string
+- `DATABASE_URL` - PostgreSQL connection string (required when `PERSISTENCE_BACKEND=postgres`)
+- `PERSISTENCE_BACKEND` - `memory` (default, dev) or `postgres` (durable users; fails fast if DB unreachable)
 - `REDIS_URL` - Redis connection string
 - `SECRET_KEY` - JWT secret key
 - `ALGORITHM` - JWT algorithm (default: HS256)

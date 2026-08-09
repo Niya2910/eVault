@@ -2,16 +2,31 @@
 
 from app.config.settings import get_vault_settings
 from app.domain.blockchain import BlockchainAdapter
+from app.domain.repositories.asset_repository import AssetRepository
 from app.domain.repositories.audit_repository import AuditRepository
+from app.domain.repositories.integrity_repository import IntegrityRepository
 from app.infrastructure.blockchain.http_blockchain_adapter import HttpBlockchainAdapter
 from app.infrastructure.blockchain.in_memory_blockchain_adapter import (
     InMemoryBlockchainAdapter,
 )
+from app.infrastructure.blockchain.persistent_integrity_adapter import (
+    PersistentIntegrityAdapter,
+)
+from app.infrastructure.database import get_database
 from app.infrastructure.repositories.in_memory_asset_repository import (
     InMemoryAssetRepository,
 )
 from app.infrastructure.repositories.in_memory_audit_repository import (
     InMemoryAuditRepository,
+)
+from app.infrastructure.repositories.postgres_asset_repository import (
+    PostgresAssetRepository,
+)
+from app.infrastructure.repositories.postgres_audit_repository import (
+    PostgresAuditRepository,
+)
+from app.infrastructure.repositories.postgres_integrity_repository import (
+    PostgresIntegrityRepository,
 )
 from app.infrastructure.storage.min_storage import MinioStorageAdapter
 from app.services.asset_content_service import AssetContentService
@@ -32,8 +47,22 @@ _storage_adapter = MinioStorageAdapter(
     bucket=_settings.minio_bucket,
 )
 
-_asset_repository = InMemoryAssetRepository()
-_audit_repository = InMemoryAuditRepository()
+_database = get_database()
+
+_asset_repository: AssetRepository
+_audit_repository: AuditRepository
+_integrity_repository: IntegrityRepository | None
+
+if _settings.persistence_backend == "postgres":
+    if _database is None:
+        raise RuntimeError("postgres persistence backend requires DATABASE_URL")
+    _asset_repository = PostgresAssetRepository(_database)
+    _audit_repository = PostgresAuditRepository(_database)
+    _integrity_repository = PostgresIntegrityRepository(_database, _settings.ledger_name)
+else:
+    _asset_repository = InMemoryAssetRepository()
+    _audit_repository = InMemoryAuditRepository()
+    _integrity_repository = None
 
 _hash_service = HashService()
 
@@ -45,6 +74,12 @@ if _settings.blockchain_service_url:
     )
 else:
     _blockchain_adapter = InMemoryBlockchainAdapter()
+
+if _integrity_repository is not None:
+    _blockchain_adapter = PersistentIntegrityAdapter(
+        inner=_blockchain_adapter,
+        integrity=_integrity_repository,
+    )
 
 _asset_upload_service = AssetUploadService(
     repository=_asset_repository,
@@ -84,7 +119,7 @@ def get_asset_verification_service() -> AssetVerificationService:
     return _asset_verification_service
 
 
-def get_asset_repository() -> InMemoryAssetRepository:
+def get_asset_repository() -> AssetRepository:
     return _asset_repository
 
 

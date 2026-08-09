@@ -14,6 +14,9 @@ class VaultSettings(BaseSettings):
         extra="ignore",
     )
 
+    persistence_backend: str = Field(default="memory", alias="PERSISTENCE_BACKEND")
+    database_url: str = Field(default="", alias="DATABASE_URL")
+
     minio_endpoint: str = Field(default="localhost:9000", alias="MINIO_ENDPOINT")
     minio_access_key: str = Field(default="minioadmin", alias="MINIO_ACCESS_KEY")
     minio_secret_key: str = Field(default="minioadmin", alias="MINIO_SECRET_KEY")
@@ -27,6 +30,7 @@ class VaultSettings(BaseSettings):
 
     blockchain_service_url: str = Field(default="", alias="BLOCKCHAIN_SERVICE_URL")
     blockchain_timeout_seconds: float = Field(default=5.0, alias="BLOCKCHAIN_TIMEOUT_SECONDS")
+    ledger_name: str = Field(default="demo-ledger-v1", alias="LEDGER_NAME")
 
     jwt_secret: str = Field(
         default="justicechain-dev-jwt-secret-change-me",

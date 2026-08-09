@@ -1,9 +1,12 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
 from fastapi import FastAPI
 from shared.logging import get_logger
 
 from app.auth import auth_router
+from app.auth.dependencies import seed_configured_users
 
 logger = get_logger(__name__)
 
@@ -11,7 +14,14 @@ SERVICE_NAME = "identity-service"
 SERVICE_VERSION = "0.1.0"
 SERVICE_DESCRIPTION = "Identity management for JusticeChain OS"
 
-app = FastAPI(title="Identity Service", version=SERVICE_VERSION)
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    seed_configured_users()
+    yield
+
+
+app = FastAPI(title="Identity Service", version=SERVICE_VERSION, lifespan=lifespan)
 
 app.include_router(auth_router)
 

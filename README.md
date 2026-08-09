@@ -211,6 +211,38 @@ curl -X POST http://localhost:8000/api/ai/query \
   -d '{"asset_id":"<ASSET_ID>","question":"What is the monthly rent?"}'
 ```
 
+### Mission-005 (Durable PostgreSQL Persistence)
+
+Identity, Vault, and their repos now persist to shared PostgreSQL (no more
+in-memory-only state that resets on container restart).
+
+- **Postgres-backed repositories**: `PostgresUserRepository` (identity),
+  `PostgresAssetRepository` (assets + version history),
+  `PostgresAuditRepository` (append-only), and
+  `PostgresIntegrityRepository` (durable ledger mirror) — all accessed through
+  the shared async `Database` bridge in `shared/database`.
+- **Durable integrity despite an in-memory ledger**: the demo ledger service is
+  untouched; a `PersistentIntegrityAdapter` writes-through each registration to
+  `vault.integrity_records`, so integrity state survives restarts of the ledger.
+- **No silent fallback**: services run with `PERSISTENCE_BACKEND=postgres` in
+  Docker and fail fast at startup if `DATABASE_URL` is missing or unreachable.
+  Unit tests keep the explicit `memory` default.
+- **Schema management**: `infrastructure/postgres` holds the Alembic migration
+  (`0001_initial`); the `migrations` compose service applies it automatically.
+  New Postgres integration tests (gated on `POSTGRES_TEST_URL`) run in CI and
+  locally against `docker compose up -d postgres`.
+
+```bash
+# Start Postgres + apply schema, then run the live repository tests
+docker compose up -d postgres migrations
+POSTGRES_TEST_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/justicechain \
+  pytest services/identity-service/tests/test_postgres_repository.py \
+         services/vault-service/tests/test_postgres_repositories.py
+
+# Full stack: identity/vault start with durable state; restart-proof integrity
+docker compose up -d --build
+```
+
 ### Local Development (Python Services)
 
 ```bash

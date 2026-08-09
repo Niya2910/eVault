@@ -8,9 +8,9 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from app.auth.config import get_auth_settings
-from app.auth.dependencies import get_token_service, get_user_store
+from app.auth.dependencies import UserStore, get_token_service, get_user_store
 from app.auth.token_service import TokenService
-from app.auth.user_store import AuthUser, InMemoryUserStore
+from app.auth.user_store import AuthUser
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -53,7 +53,7 @@ def _extract_bearer(authorization: str | None) -> str:
 def login(
     body: LoginRequest,
     service: TokenService = Depends(get_token_service),
-    store: InMemoryUserStore = Depends(get_user_store),
+    store: UserStore = Depends(get_user_store),
 ) -> JSONResponse:
     user = store.authenticate(body.email, body.password)
     if user is None:
@@ -93,7 +93,7 @@ def logout() -> JSONResponse:
 def me(
     authorization: str | None = Header(default=None),
     service: TokenService = Depends(get_token_service),
-    store: InMemoryUserStore = Depends(get_user_store),
+    store: UserStore = Depends(get_user_store),
 ) -> dict[str, object]:
     token = _extract_bearer(authorization)
     if token in _revoked_tokens:
