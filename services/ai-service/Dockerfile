@@ -12,12 +12,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libpq-dev \
     && rm -rf /var/lib/apt/lists/*
 
-COPY pyproject.toml .
-COPY ./app ./app
-COPY ./shared ./shared
+COPY services/ai-service/pyproject.toml .
+COPY services/ai-service/app ./app
+COPY shared ./shared
 
 RUN pip install --no-cache-dir -e .
 
 EXPOSE 8000
 
-CMD ["python", "-m", "app.main"]
+CMD ["python", "-m", "app.main"] 

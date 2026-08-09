@@ -49,11 +49,12 @@ def test_platform_status_all_up(monkeypatch: pytest.MonkeyPatch) -> None:
     assert response.status_code == 200
     body = response.json()
     assert body["gateway"] == "UP"
-    assert len(body["services"]) == 2
+    assert len(body["services"]) == 3
     assert all(item["status"] == "UP" for item in body["services"])
     assert [item["service"] for item in body["services"]] == [
         "identity-service",
         "vault-service",
+        "ai-service",
     ]
 
 

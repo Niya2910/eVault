@@ -167,6 +167,50 @@ service and the gateway.
   (`X-Actor-User-Id`) so each event records who performed the action.
 - All Mission-003 gateway routes require a valid bearer token (`401` otherwise).
 
+### Mission-004 (AI Intelligence & RAG Vertical Slice)
+
+- **AI Service** (`services/ai-service`) exposes `/api/ai/*` for retrieval-augmented
+  generation against vault documents: `index` (extract → chunk → embed → store),
+  `query` (grounded answer with citations), `summarize`, and `status`.
+- **Local & private by default**: embedding and chat run against **Ollama**
+  (`apps/gateway`/`services/ai-service`), not a cloud API. Embeddings use
+  `nomic-embed-text` (768-d), the LLM uses `qwen2.5:3b`; providers resolve from
+  `AI_EMBEDDING_PROVIDER=ollama`, `AI_LLM_PROVIDER=ollama`,
+  `AI_EMBEDDING_MODEL`, `AI_LLM_MODEL`, and `OLLAMA_BASE_URL`.
+- **Vector store**: chunk vectors live in **Qdrant** (`qdrant:6333`,
+  collection `legal_documents`, COSINE). Retrieval is filtered to the caller's
+  asset before ranking, so an answer can only cite evidence from that document.
+  A dev collection created with a different dimension (e.g. 1536) is recreated
+  at the configured size (768) rather than mixing incompatible vectors.
+- **Grounded answers**: the query/summarize prompt contains only retrieved chunk
+  text; no matching evidence → the request is refused instead of hallucinated.
+  Responses include citations (`page_or_section` + chunk text) and a
+  `SUPPORTED`/qualitative confidence tier.
+- **Ownership enforced end-to-end**: the AI service forwards the caller's JWT to
+  the vault to fetch decrypted content, and both the vault and the AI service
+  gate access by the token's role/ownership (a citizen can only index their own
+  asset; staff/admin can index any).
+- **Gateway proxy**: `apps/gateway` forwards `/api/ai/*` to the AI service with
+  the caller's verified bearer token and an `AI_TIMEOUT_SECONDS` timeout
+  (default 180s; LLM inference needs more than the 2s generic proxy timeout).
+
+```bash
+# Start the AI slice with its infrastructure
+docker compose up -d qdrant ai-service gateway vault-service identity-service minio
+
+# Login and upload a document (see Mission-001), then:
+TOKEN="$(curl -s -X POST http://localhost:8000/api/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"admin@justicechain.local","password":"Admin@123"}' \
+  | python -c 'import sys,json; print(json.load(sys.stdin)["access_token"])')"
+curl -X POST http://localhost:8000/api/ai/index \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"asset_id":"<ASSET_ID>"}'
+curl -X POST http://localhost:8000/api/ai/query \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"asset_id":"<ASSET_ID>","question":"What is the monthly rent?"}'
+```
+
 ### Local Development (Python Services)
 
 ```bash

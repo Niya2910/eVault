@@ -1,7 +1,7 @@
 [project]
 name = "ai-service"
-version = "0.1.0"
-description = "Ai Service for JusticeChain OS"
+version = "0.4.0"
+description = "AI intelligence service for JusticeChain OS (retrieval + grounded QA)"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
@@ -10,6 +10,11 @@ dependencies = [
     "pydantic>=2.5.0",
     "pydantic-settings>=2.1.0",
     "python-json-logger>=2.0.0",
+    "httpx>=0.25.0",
+    "PyJWT>=2.8.0",
+    "pypdf>=4.0.0",
+    "python-docx>=1.1.0",
+    "qdrant-client>=1.9.0",
 ]
 
 [project.optional-dependencies]
@@ -46,6 +51,10 @@ disallow_incomplete_defs = true
 check_untyped_defs = true
 no_implicit_optional = true
 strict = true
+
+[[tool.mypy.overrides]]
+module = ["shared.*", "pypdf.*", "docx.*", "qdrant_client.*"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

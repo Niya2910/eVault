@@ -5,7 +5,9 @@ from datetime import UTC, datetime
 
 import httpx
 from fastapi import Depends, FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
+from apps.gateway.ai import router as ai_router
 from apps.gateway.assets import router as assets_router
 from apps.gateway.auth_proxy import router as auth_router
 from apps.gateway.config import get_gateway_settings
@@ -20,14 +22,24 @@ SERVICE_VERSION = "0.1.0"
 
 app = FastAPI(title="JusticeChain Gateway", version=SERVICE_VERSION)
 
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:3000"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
 app.include_router(assets_router)
 app.include_router(auth_router)
+app.include_router(ai_router)
 
 
 def downstream_services() -> list[tuple[str, str]]:
     return [
         ("identity-service", settings.identity_service_url),
         ("vault-service", settings.vault_service_url),
+        ("ai-service", settings.ai_service_url),
     ]
 
 

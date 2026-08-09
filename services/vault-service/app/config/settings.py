@@ -28,6 +28,11 @@ class VaultSettings(BaseSettings):
     blockchain_service_url: str = Field(default="", alias="BLOCKCHAIN_SERVICE_URL")
     blockchain_timeout_seconds: float = Field(default=5.0, alias="BLOCKCHAIN_TIMEOUT_SECONDS")
 
+    jwt_secret: str = Field(
+        default="justicechain-dev-jwt-secret-change-me",
+        alias="JWT_SECRET",
+    )
+
 
 def get_vault_settings() -> VaultSettings:
     return VaultSettings()

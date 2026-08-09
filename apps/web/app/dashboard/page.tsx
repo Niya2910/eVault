@@ -163,6 +163,9 @@ export default function Dashboard() {
             {" · "}
           </>
         )}
+        <Link href="/dashboard/intelligence" style={{ color: "#38bdf8" }}>
+          AI Intelligence
+        </Link>
         <Link href="/" style={{ color: "#38bdf8" }}>
           Home
         </Link>

@@ -16,8 +16,10 @@ class GatewaySettings(BaseSettings):
 
     identity_service_url: str = Field(default="", alias="IDENTITY_SERVICE_URL")
     vault_service_url: str = Field(default="", alias="VAULT_SERVICE_URL")
+    ai_service_url: str = Field(default="", alias="AI_SERVICE_URL")
     request_timeout_seconds: float = Field(default=2.0, alias="REQUEST_TIMEOUT_SECONDS")
     upload_timeout_seconds: float = Field(default=60.0, alias="UPLOAD_TIMEOUT_SECONDS")
+    ai_timeout_seconds: float = Field(default=180.0, alias="AI_TIMEOUT_SECONDS")
     jwt_secret: str = Field(
         default="justicechain-dev-jwt-secret-change-me",
         alias="JWT_SECRET",

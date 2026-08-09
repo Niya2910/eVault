@@ -10,7 +10,7 @@ import os
 
 import httpx
 import jwt as pyjwt
-from fastapi import FastAPI, File, UploadFile
+from fastapi import FastAPI, File, Form, UploadFile
 from fastapi.testclient import TestClient
 
 os.environ.setdefault("IDENTITY_SERVICE_URL", "http://identity-service:8000")
@@ -42,22 +42,35 @@ def _bearer(role: str = "ADMIN", email: str = "a@b.c") -> str:
 
 def _build_fake_vault() -> FastAPI:
     fake = FastAPI(title="fake vault")
+    captured: dict[str, object] = {}
 
     @fake.post("/assets/upload")
     async def upload_asset(
         file: UploadFile = File(...),
+        owner_id: str | None = Form(None),
     ) -> dict[str, object]:
         content = await file.read()
-        return {"asset_id": "created-1", "status": "STORED", "size": len(content)}
+        captured["owner_id"] = owner_id
+        return {
+            "asset_id": "created-1",
+            "status": "STORED",
+            "size": len(content),
+            "owner_id": owner_id or "anonymous",
+        }
 
     @fake.get("/assets")
     async def list_assets() -> list[dict[str, object]]:
         return [{"asset_id": "a", "asset_name": "x"}]
 
-    return fake
+    @fake.get("/assets/{asset_id}")
+    async def get_asset(asset_id: str) -> dict[str, object]:
+        return {"asset_id": asset_id, "asset_name": "meta"}
+
+    captured_and_build: tuple[dict[str, object], FastAPI] = (captured, fake)
+    return captured_and_build
 
 
-_fake_vault = _build_fake_vault()
+_captured_upload, _fake_vault = _build_fake_vault()
 
 
 def _vault_client() -> httpx.AsyncClient:
@@ -95,6 +108,44 @@ def test_proxy_upload_forwards_to_vault() -> None:
         app.dependency_overrides.clear()
 
 
+def test_upload_citizen_owner_bound_to_token() -> None:
+    _captured_upload.clear()
+    client = _vault_client()
+    app.dependency_overrides[assets.upload_http_client] = lambda: client
+    try:
+        c = TestClient(app)
+        response = c.post(
+            "/api/assets/upload",
+            files={"file": ("c.pdf", b"data", "application/pdf")},
+            data={"owner_id": "evil-owner-id"},
+            headers={"Authorization": _bearer(role="CITIZEN", email="c@x.y")},
+        )
+        assert response.status_code == 200
+        assert _captured_upload["owner_id"] == "u-1"
+    finally:
+        asyncio.run(client.aclose())
+        app.dependency_overrides.clear()
+
+
+def test_upload_staff_may_set_explicit_owner() -> None:
+    _captured_upload.clear()
+    client = _vault_client()
+    app.dependency_overrides[assets.upload_http_client] = lambda: client
+    try:
+        c = TestClient(app)
+        response = c.post(
+            "/api/assets/upload",
+            files={"file": ("c.pdf", b"data", "application/pdf")},
+            data={"owner_id": "client-listed-owner"},
+            headers={"Authorization": _bearer(role="ADMIN")},
+        )
+        assert response.status_code == 200
+        assert _captured_upload["owner_id"] == "client-listed-owner"
+    finally:
+        asyncio.run(client.aclose())
+        app.dependency_overrides.clear()
+
+
 def test_proxy_list_forwards_to_vault() -> None:
     client = _vault_client()
     app.dependency_overrides[assets.upload_http_client] = lambda: client
@@ -103,6 +154,31 @@ def test_proxy_list_forwards_to_vault() -> None:
         response = c.get("/api/assets", headers={"Authorization": _bearer()})
         assert response.status_code == 200
         assert response.json() == [{"asset_id": "a", "asset_name": "x"}]
+    finally:
+        asyncio.run(client.aclose())
+        app.dependency_overrides.clear()
+
+
+def test_proxy_get_asset_metadata_forwards_to_vault() -> None:
+    client = _vault_client()
+    app.dependency_overrides[assets.upload_http_client] = lambda: client
+    try:
+        c = TestClient(app)
+        response = c.get("/api/assets/asset-9", headers={"Authorization": _bearer()})
+        assert response.status_code == 200
+        assert response.json() == {"asset_id": "asset-9", "asset_name": "meta"}
+    finally:
+        asyncio.run(client.aclose())
+        app.dependency_overrides.clear()
+
+
+def test_proxy_get_asset_integrity_still_forwarded() -> None:
+    client = _vault_client()
+    app.dependency_overrides[assets.upload_http_client] = lambda: client
+    try:
+        c = TestClient(app)
+        response = c.get("/api/assets/asset-9/integrity", headers={"Authorization": _bearer()})
+        assert response.status_code == 404
     finally:
         asyncio.run(client.aclose())
         app.dependency_overrides.clear()

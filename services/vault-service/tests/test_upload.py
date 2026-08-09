@@ -1,7 +1,9 @@
 """Unit and integration tests for the Vault asset upload pipeline."""
 
+from datetime import UTC, datetime, timedelta
 from io import BytesIO
 
+import jwt as pyjwt
 import pytest
 from fastapi.testclient import TestClient
 
@@ -21,6 +23,23 @@ from app.services.hash_service import HashService
 from tests.fakes import FailingStorageAdapter, FakeBlockchainAdapter, FakeStorageAdapter
 
 KEY = b"0123456789abcdef0123456789abcdef"
+
+
+def _bearer(role: str, user_id: str = "u-1") -> dict[str, str]:
+    now = datetime.now(UTC)
+    token = pyjwt.encode(
+        {
+            "user_id": user_id,
+            "email": f"{role.lower()}@justicechain.local",
+            "role": role,
+            "organization_id": None,
+            "iat": int(now.timestamp()),
+            "exp": int((now + timedelta(hours=1)).timestamp()),
+        },
+        "justicechain-dev-jwt-secret-change-me",
+        algorithm="HS256",
+    )
+    return {"Authorization": f"Bearer {token}"}
 
 
 @pytest.fixture
@@ -167,21 +186,59 @@ def test_list_assets_newest_first(client: TestClient) -> None:
     client.post("/assets/upload", files={"file": ("first.pdf", BytesIO(b"1"), "application/pdf")})
     client.post("/assets/upload", files={"file": ("second.pdf", BytesIO(b"2"), "application/pdf")})
 
-    response = client.get("/assets")
+    response = client.get("/assets", headers=_bearer("JUDGE"))
     assert response.status_code == 200
     names = [item["asset_name"] for item in response.json()]
     assert names == ["second.pdf", "first.pdf"]
+
+
+def test_list_assets_requires_bearer(client: TestClient) -> None:
+    response = client.get("/assets")
+    assert response.status_code == 401
+
+
+def test_list_assets_citizen_unit_sees_only_own(client: TestClient) -> None:
+    client.post(
+        "/assets/upload",
+        files={"file": ("mine.pdf", BytesIO(b"1"), "application/pdf")},
+        data={"owner_id": "citizen-1"},
+    )
+    client.post(
+        "/assets/upload",
+        files={"file": ("theirs.pdf", BytesIO(b"2"), "application/pdf")},
+        data={"owner_id": "citizen-2"},
+    )
+
+    mine = client.get("/assets", headers=_bearer("CITIZEN", user_id="citizen-1"))
+    assert mine.status_code == 200
+    assert [item["asset_name"] for item in mine.json()] == ["mine.pdf"]
+
+    staff = client.get("/assets", headers=_bearer("ADMIN", user_id="citizen-x"))
+    assert staff.status_code == 200
+    assert {item["asset_name"] for item in staff.json()} == {"mine.pdf", "theirs.pdf"}
 
 
 def test_get_asset_by_id(client: TestClient) -> None:
     created = client.post(
         "/assets/upload", files={"file": ("case.pdf", BytesIO(b"data"), "application/pdf")}
     ).json()
-    response = client.get(f"/assets/{created['asset_id']}")
+    response = client.get(f"/assets/{created['asset_id']}", headers=_bearer("ADMIN"))
     assert response.status_code == 200
     assert response.json()["asset_id"] == created["asset_id"]
 
 
 def test_get_asset_missing_404(client: TestClient) -> None:
-    response = client.get("/assets/not-a-real-uuid")
+    response = client.get("/assets/not-a-real-uuid", headers=_bearer("ADMIN"))
     assert response.status_code == 404
+
+
+def test_get_asset_other_users_asset_403(client: TestClient) -> None:
+    created = client.post(
+        "/assets/upload",
+        files={"file": ("case.pdf", BytesIO(b"data"), "application/pdf")},
+        data={"owner_id": "somebody-else"},
+    ).json()
+    response = client.get(
+        f"/assets/{created['asset_id']}", headers=_bearer("CITIZEN", user_id="citizen-x")
+    )
+    assert response.status_code == 403

@@ -5,13 +5,35 @@ gateway performs no encryption and no direct storage access.
 """
 
 import httpx
-from fastapi import APIRouter, Depends, File, UploadFile, status
+import jwt as pyjwt
+from fastapi import APIRouter, Depends, File, Form, UploadFile, status
 from fastapi.responses import JSONResponse, Response
 
 from apps.gateway.auth import get_actor_header, get_bearer_header
 from apps.gateway.config import get_gateway_settings
 
 router = APIRouter(prefix="/api/assets", tags=["assets"])
+
+STAFF_ROLES = {"ADMIN", "LAWYER", "JUDGE"}
+
+
+def _resolve_owner(bearer: str, requested: str | None) -> str | None:
+    """Return the asset owner to record, derived from the verified token.
+
+    A citizen may only own assets they upload themselves, so any client-supplied
+    owner id is ignored. Staff may record an explicit owner id for a document.
+    """
+    secret = get_gateway_settings().jwt_secret
+    _, _, token = bearer.partition(" ")
+    try:
+        payload = pyjwt.decode(token, secret, algorithms=["HS256"], options={"verify_exp": True})
+    except pyjwt.PyJWTError:
+        return None
+    role = str(payload.get("role", "")).upper()
+    user_id = str(payload.get("user_id", "")) or None
+    if role in STAFF_ROLES:
+        return requested or user_id
+    return user_id
 
 
 def upload_http_client() -> httpx.AsyncClient:
@@ -34,7 +56,7 @@ def _to_json_response(response: httpx.Response) -> Response:
 @router.post("/upload")
 async def proxy_upload(
     file: UploadFile = File(...),
-    owner_id: str | None = None,
+    owner_id: str | None = Form(None),
     client: httpx.AsyncClient = Depends(upload_http_client),
     auth: dict[str, str] = Depends(get_bearer_header),
 ) -> Response:
@@ -45,7 +67,8 @@ async def proxy_upload(
 
     filename = file.filename or "unnamed"
     mime_type = file.content_type or "application/octet-stream"
-    data: dict[str, str] | None = {"owner_id": owner_id} if owner_id else None
+    resolved_owner = _resolve_owner(auth.get("Authorization", ""), owner_id)
+    data: dict[str, str] | None = {"owner_id": resolved_owner} if resolved_owner else None
     files = {"file": (filename, content, mime_type)}
 
     try:
@@ -90,6 +113,29 @@ def _with_actor(auth: dict[str, str], actor: dict[str, str]) -> dict[str, str]:
     return merged
 
 
+@router.get("/{asset_id}")
+async def proxy_get_asset(
+    asset_id: str,
+    client: httpx.AsyncClient = Depends(upload_http_client),
+    auth: dict[str, str] = Depends(get_bearer_header),
+) -> Response:
+    """Proxy the asset metadata lookup to the Vault Service (JWT-guarded).
+
+    The vault authoritatively enforces ownership; a citizen only sees their own
+    asset metadata (403 otherwise).
+    """
+    try:
+        response = await client.get(f"{_vault_base()}/assets/{asset_id}", headers=auth)
+    except httpx.HTTPError as exc:
+        return JSONResponse(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            content={"detail": "vault service unreachable", "error": str(exc)},
+        )
+    finally:
+        await client.aclose()
+    return _to_json_response(response)
+
+
 @router.get("/{asset_id}/integrity")
 async def proxy_integrity(
     asset_id: str,
@@ -128,6 +174,33 @@ async def proxy_verify(
     finally:
         await client.aclose()
     return _to_json_response(response)
+
+
+@router.get("/{asset_id}/content")
+async def proxy_content(
+    asset_id: str,
+    client: httpx.AsyncClient = Depends(upload_http_client),
+    auth: dict[str, str] = Depends(get_bearer_header),
+) -> Response:
+    """Proxy the decrypted document content request to the Vault Service.
+
+    The authoritative JWT check happens downstream in the vault; this proxy only
+    forwards the caller's token and streams the body back.
+    """
+    try:
+        response = await client.get(f"{_vault_base()}/assets/{asset_id}/content", headers=auth)
+    except httpx.HTTPError as exc:
+        return JSONResponse(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            content={"detail": "vault service unreachable", "error": str(exc)},
+        )
+    finally:
+        await client.aclose()
+    return Response(
+        content=response.content,
+        media_type=response.headers.get("content-type", "application/octet-stream"),
+        status_code=response.status_code,
+    )
 
 
 @router.get("/{asset_id}/audit")

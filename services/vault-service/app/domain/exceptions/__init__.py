@@ -33,3 +33,11 @@ class EncryptionError(Exception):
 
 class StorageError(Exception):
     """Raised when the object storage adapter fails."""
+
+
+class ForbiddenError(Exception):
+    """Raised when a caller tries to access a document they may not read."""
+
+    def __init__(self, message: str = "access denied") -> None:
+        super().__init__(message)
+        self.message = message

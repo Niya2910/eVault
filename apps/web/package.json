@@ -6,7 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "test": "node --test lib/status.test.mjs lib/assets.test.mjs lib/auth.test.mjs lib/trust.test.mjs"
+    "test": "node --test lib/status.test.mjs lib/assets.test.mjs lib/auth.test.mjs lib/trust.test.mjs lib/ai.test.mjs"
   },
   "dependencies": {
     "next": "^14.2.5",

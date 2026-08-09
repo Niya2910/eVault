@@ -14,6 +14,7 @@ from app.infrastructure.repositories.in_memory_audit_repository import (
     InMemoryAuditRepository,
 )
 from app.infrastructure.storage.min_storage import MinioStorageAdapter
+from app.services.asset_content_service import AssetContentService
 from app.services.asset_upload_service import AssetUploadService
 from app.services.asset_verification_service import AssetVerificationService
 from app.services.audit_service import AuditService
@@ -63,6 +64,16 @@ _asset_verification_service = AssetVerificationService(
     hash_service=_hash_service,
     audit=AuditService(_audit_repository),
 )
+
+_asset_content_service = AssetContentService(
+    repository=_asset_repository,
+    storage=_storage_adapter,
+    encryption=_encryption_service,
+)
+
+
+def get_asset_content_service() -> AssetContentService:
+    return _asset_content_service
 
 
 def get_asset_upload_service() -> AssetUploadService:

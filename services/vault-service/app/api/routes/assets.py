@@ -3,26 +3,70 @@
 from io import BytesIO
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile, status
+from fastapi.responses import Response
 
+from app.config.settings import get_vault_settings
 from app.dependencies.assets import (
+    get_asset_content_service,
     get_asset_repository,
     get_asset_upload_service,
     get_asset_verification_service,
 )
+from app.domain.entities.legal_asset import LegalAsset
 from app.domain.exceptions import (
     AssetNotFoundError,
     EncryptionError,
     FileTooLargeError,
+    ForbiddenError,
     StorageError,
     UnsupportedFileTypeError,
 )
 from app.infrastructure.repositories.in_memory_asset_repository import (
     InMemoryAssetRepository,
 )
+from app.services.asset_content_service import STAFF_ROLES, AssetContentService
 from app.services.asset_upload_service import AssetUploadService
 from app.services.asset_verification_service import AssetVerificationService
+from app.services.bearer import bearer_claims
 
 router = APIRouter(prefix="/assets", tags=["assets"])
+
+
+def _resolve_access(
+    *,
+    asset_id: str,
+    repository: InMemoryAssetRepository,
+    authorization: str | None,
+) -> tuple[LegalAsset, tuple[str, str]]:
+    """Authenticate and load an asset, returning it together with its claims.
+
+    Staff roles may act on any asset; a citizen may only act on their own. The
+    check is authoritative here in the vault, independent of any frontend
+    filtering or client-supplied identity headers.
+    """
+    claims = bearer_claims(authorization, get_vault_settings().jwt_secret)
+    if claims is None:
+        raise HTTPException(status_code=401, detail="invalid or missing bearer token")
+    actor_user_id, role = claims
+    asset = repository.find_by_id(asset_id)
+    if asset is None:
+        raise HTTPException(status_code=404, detail=f"asset not found: {asset_id}")
+    if role not in STAFF_ROLES and asset.owner_id != actor_user_id:
+        raise HTTPException(status_code=403, detail="You may not access another user's document.")
+    return asset, claims
+
+
+def _authorized_asset(
+    *,
+    asset_id: str,
+    repository: InMemoryAssetRepository,
+    authorization: str | None,
+) -> LegalAsset:
+    """Load an asset after verifying the actor may see it."""
+    asset, _claims = _resolve_access(
+        asset_id=asset_id, repository=repository, authorization=authorization
+    )
+    return asset
 
 
 @router.post("/upload", status_code=status.HTTP_201_CREATED)
@@ -68,32 +112,70 @@ async def upload_asset(
 @router.get("")
 async def list_assets(
     repository: InMemoryAssetRepository = Depends(get_asset_repository),
+    authorization: str | None = Header(default=None),
 ) -> list[dict[str, object]]:
-    """Return metadata for all stored assets, newest first."""
-    return [asset.to_dict() for asset in repository.find_all()]
+    """Return asset metadata, newest first, filtered by ownership.
+
+    Staff roles see every asset; a citizen only sees their own, so a citizen
+    cannot enumerate other users' documents.
+    """
+    claims = bearer_claims(authorization, get_vault_settings().jwt_secret)
+    if claims is None:
+        raise HTTPException(status_code=401, detail="invalid or missing bearer token")
+    actor_user_id, role = claims
+    assets = repository.find_all()
+    if role not in STAFF_ROLES:
+        assets = [asset for asset in assets if asset.owner_id == actor_user_id]
+    return [asset.to_dict() for asset in assets]
 
 
 @router.get("/{asset_id}")
 async def get_asset(
     asset_id: str,
     repository: InMemoryAssetRepository = Depends(get_asset_repository),
+    authorization: str | None = Header(default=None),
 ) -> dict[str, object]:
-    """Return a single asset's metadata by ID."""
-    asset = repository.find_by_id(asset_id)
-    if asset is None:
-        raise HTTPException(status_code=404, detail=f"asset not found: {asset_id}")
+    """Return a single asset's metadata by ID, gated by JWT + ownership."""
+    asset = _authorized_asset(asset_id=asset_id, repository=repository, authorization=authorization)
     return asset.to_dict()
+
+
+@router.get("/{asset_id}/content")
+async def get_asset_content(
+    asset_id: str,
+    service: AssetContentService = Depends(get_asset_content_service),
+    authorization: str | None = Header(default=None),
+) -> Response:
+    """Return the decrypted document content, gated by JWT + ownership.
+
+    The AI service calls this endpoint with the end-user's token. A CITIZEN may
+    only read documents they own; staff roles may read any document.
+    """
+    claims = bearer_claims(authorization, get_vault_settings().jwt_secret)
+    if claims is None:
+        raise HTTPException(status_code=401, detail="invalid or missing bearer token")
+    actor_user_id, role = claims
+    try:
+        plaintext, mime_type, _asset = service.get_content(
+            asset_id=asset_id, actor_user_id=actor_user_id, role=role
+        )
+    except AssetNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ForbiddenError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except (EncryptionError, StorageError) as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    return Response(content=plaintext, media_type=mime_type or "application/octet-stream")
 
 
 @router.get("/{asset_id}/integrity")
 async def get_integrity(
     asset_id: str,
     repository: InMemoryAssetRepository = Depends(get_asset_repository),
+    authorization: str | None = Header(default=None),
 ) -> dict[str, object]:
-    """Return the current cryptographic integrity snapshot for an asset."""
-    asset = repository.find_by_id(asset_id)
-    if asset is None:
-        raise HTTPException(status_code=404, detail=f"asset not found: {asset_id}")
+    """Return the cryptographic integrity snapshot for an asset the caller may see."""
+    asset = _authorized_asset(asset_id=asset_id, repository=repository, authorization=authorization)
     return {
         "asset_id": asset_id,
         "content_hash": asset.content_hash,
@@ -108,11 +190,21 @@ async def get_integrity(
 async def verify_asset(
     asset_id: str,
     verifier: AssetVerificationService = Depends(get_asset_verification_service),
-    actor_user_id: str = Header(default="anonymous", alias="X-Actor-User-Id"),
+    repository: InMemoryAssetRepository = Depends(get_asset_repository),
+    authorization: str | None = Header(default=None),
 ) -> dict[str, object]:
-    """Recompute the content hash and compare it against the demo ledger record."""
+    """Recompute the content hash and compare it against the ledger record.
+
+    Gated by JWT + ownership: a citizen may only verify their own asset; staff
+    roles may verify any asset. The acting user id comes from the verified token,
+    never from a client-supplied header.
+    """
+    _asset, claims = _resolve_access(
+        asset_id=asset_id, repository=repository, authorization=authorization
+    )
+    actor_user_id, _role = claims
     try:
-        result = verifier.verify(asset_id=asset_id, actor_user_id=actor_user_id or "anonymous")
+        result = verifier.verify(asset_id=asset_id, actor_user_id=actor_user_id)
     except AssetNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except StorageError as exc:
@@ -124,8 +216,11 @@ async def verify_asset(
 async def get_audit_trail(
     asset_id: str,
     verifier: AssetVerificationService = Depends(get_asset_verification_service),
+    repository: InMemoryAssetRepository = Depends(get_asset_repository),
+    authorization: str | None = Header(default=None),
 ) -> dict[str, object]:
-    """Return the append-only audit trail for an asset, newest first."""
+    """Return the append-only audit trail for an asset the caller may see."""
+    _authorized_asset(asset_id=asset_id, repository=repository, authorization=authorization)
     return {"asset_id": asset_id, "events": verifier.audit.history(asset_id)}
 
 
