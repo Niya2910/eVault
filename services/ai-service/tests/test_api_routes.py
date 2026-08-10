@@ -34,6 +34,10 @@ def _token(user_id: str, role: str = "CITIZEN") -> str:
 class FakeRag:
     def __init__(self) -> None:
         self.indexed: list[tuple[str, str]] = []
+        self.allow_access: bool = True
+
+    async def can_access(self, **kwargs: object) -> bool:
+        return self.allow_access
 
     async def index_document(self, **kwargs: object) -> None:
         self.indexed.append((str(kwargs["asset_id"]), str(kwargs["actor"])))
@@ -66,6 +70,9 @@ class FakeAI:
 
     def rag(self) -> FakeRag:
         return self._rag
+
+    async def can_access(self, asset_id: str, actor: object, bearer: str) -> bool:
+        return self._rag.allow_access
 
 
 @pytest.mark.asyncio
@@ -141,14 +148,15 @@ async def test_status_authenticates_with_real_dependencies() -> None:
     """Regression: a Bearer token must survive the route -> deps -> auth path.
 
     Previously the route stripped the scheme and the real AIDependencies stripped
-    it again, leaving an empty token and a 401 on every request.
+    it again, leaving an empty token and a 401 on every request. The token here
+    is a staff role so the ownership gate short-circuits without a vault lookup.
     """
     app = create_app(AISettings(jwt_secret=_DEV_SECRET))
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         resp = await client.get(
             "/api/ai/status/asset-1",
-            headers={"Authorization": f"Bearer {_token('user-a')}"},
+            headers={"Authorization": f"Bearer {_token('user-a', 'JUDGE')}"},
         )
         assert resp.status_code == 200
         assert resp.json()["ai_status"] == "NOT_INDEXED"
@@ -168,3 +176,79 @@ async def test_summarize_accepts_asset_only_body() -> None:
         )
         assert resp.status_code == 200
         assert resp.json()["confidence"] == "SUPPORTED"
+
+
+@pytest.mark.asyncio
+async def test_rejects_unknown_role_token() -> None:
+    """Regression: a claim-free token with an unsponsored role is refused."""
+    app = create_app(AISettings(jwt_secret=_DEV_SECRET))
+    app.state.ai = FakeAI()
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        resp = await client.post(
+            "/api/ai/query",
+            json={"asset_id": "a1", "question": "q"},
+            headers={"Authorization": f"Bearer {_token('user-a', 'PARALEGAL')}"},
+        )
+        assert resp.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_rejects_token_missing_required_claims() -> None:
+    """Security: tokens without required claims (user_id/role/exp) are refused."""
+    app = create_app(AISettings(jwt_secret=_DEV_SECRET))
+    app.state.ai = FakeAI()
+    transport = ASGITransport(app=app)
+    bare = pyjwt.encode(
+        {"email": "x@y.z"},
+        _DEV_SECRET,
+        algorithm="HS256",
+    )
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        resp = await client.post(
+            "/api/ai/query",
+            json={"asset_id": "a1", "question": "q"},
+            headers={"Authorization": f"Bearer {bare}"},
+        )
+        assert resp.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_status_denied_when_actor_cannot_access_asset() -> None:
+    """Security: a citizen cannot read another tenant's AI status record."""
+    app = create_app(AISettings(jwt_secret=_DEV_SECRET))
+    fake = FakeAI()
+    fake._rag.allow_access = False
+    app.state.ai = fake
+    fake.statuses.set("asset-foreign", AIStatus.INDEXED, error=None)
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        resp = await client.get(
+            "/api/ai/status/asset-foreign",
+            headers={"Authorization": f"Bearer {_token('user-a')}"},
+        )
+        assert resp.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_list_status_filters_to_accessible_assets() -> None:
+    """Security: the status list hides other tenants' records from a citizen."""
+    app = create_app(AISettings(jwt_secret=_DEV_SECRET))
+
+    class DenyOthersAI(FakeAI):
+        async def can_access(self, asset_id: str, actor: object, bearer: str) -> bool:
+            return asset_id == "mine"
+
+    fake = DenyOthersAI()
+    fake.statuses.set("mine", AIStatus.INDEXED, error=None)
+    fake.statuses.set("theirs", AIStatus.INDEX_FAILED, error="secret content leak")
+    app.state.ai = fake
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        resp = await client.get(
+            "/api/ai/status",
+            headers={"Authorization": f"Bearer {_token('user-a')}"},
+        )
+        assert resp.status_code == 200
+        assets = [record["asset_id"] for record in resp.json()["assets"]]
+        assert assets == ["mine"]

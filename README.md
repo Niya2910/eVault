@@ -243,6 +243,43 @@ POSTGRES_TEST_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/justicec
 docker compose up -d --build
 ```
 
+### Mission-006 (Server-Side Authorization Hardening)
+
+The gateway still guards the perimeter, but every service now re-verifies the
+JWT itself and enforces identity, role, and ownership server-side - the
+frontend is not a security boundary.
+
+- **Authenticated upload with actor binding**: Vault `POST /assets/upload`
+  requires a valid bearer token. A CITIZEN can only upload for themselves (any
+  client-supplied `owner_id` is ignored); staff roles (ADMIN/LAWYER/JUDGE) may
+  record an explicit owner. The acting user is always taken from the verified
+  JWT, never from a header or form field, and is recorded in the audit event.
+- **Strict JWT validation everywhere**: the gateway (`require_bearer`), the
+  vault (`bearer_claims`), and the AI service (`decode_token`) all require the
+  `user_id`, `role`, and `exp` claims and reject tokens carrying roles outside
+  the known set (`ADMIN`, `LAWYER`, `JUDGE`, `CITIZEN`). A missing or unknown
+  role is no longer silently downgraded to CITIZEN.
+- **AI status records are ownership-gated**: `GET /api/ai/status` and
+  `GET /api/ai/status/{asset_id}` now resolve the asset owner from the vault
+  before responding. Staff roles see all records; a CITIZEN only sees records
+  for assets they own (403 otherwise), closing the cross-tenant status leak.
+- **Authorization precedes idempotency**: `index_document` performs the
+  ownership check before its in-flight-indexing short-circuit, so a caller
+  cannot probe a foreign asset's index state.
+- **Gateway AI proxy hygiene**: spoofable identity headers (e.g.
+  `X-Actor-User-Id`, `X-User-Id`) are stripped before forwarding to the AI
+  service, which trusts only the verified bearer token.
+- **Sanitized error responses**: gateway JSON 502s and AI dependency errors no
+  longer echo `str(exc)` (internal hostnames/exceptions). Fake error strings
+  are not exposed.
+- **Restricted CORS**: the gateway allows only `GET`/`POST`/`OPTIONS` and the
+  `Authorization`/`Content-Type`/`Accept` headers (no wildcard methods/headers)
+  for the single web origin.
+
+> **NOTE: Rate limiting is NOT implemented.** Protecting auth and upload
+> endpoints against brute-force or DoS is out of Mission-006 scope and should
+> be a follow-up mission (gateway middleware or a API gateway layer).
+
 ### Local Development (Python Services)
 
 ```bash

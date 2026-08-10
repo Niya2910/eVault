@@ -14,6 +14,21 @@ from apps.gateway.config import get_gateway_settings
 
 router = APIRouter(prefix="/api/ai", tags=["ai"])
 
+# Client-supplied identity/actor headers are never trustworthy. They are
+# stripped before forwarding so a caller cannot impersonate a different user to
+# the AI service (which always relies on the verified bearer token instead).
+_SPOOFABLE_HEADERS = frozenset(
+    {
+        "x-actor-user-id",
+        "x-user-id",
+        "x-email",
+        "x-organization-id",
+        "x-forwarded-user",
+        "x-remote-user",
+        "x-request-editor",
+    }
+)
+
 
 def _ai_base() -> str:
     return get_gateway_settings().ai_service_url
@@ -40,8 +55,10 @@ async def proxy_ai(
             content={"detail": "AI service is not configured"},
         )
     target = f"{base}/api/ai/{path}"
-    headers = dict(request.headers)
+    headers = {k: v for k, v in request.headers.items() if k.lower() not in _SPOOFABLE_HEADERS}
+    headers = dict(headers)
     headers.pop("host", None)
+    headers.pop("authorization", None)
     headers.update(auth)
     body = await request.body()
     try:
@@ -51,10 +68,10 @@ async def proxy_ai(
             content=body,
             headers=headers,
         )
-    except httpx.HTTPError as exc:
+    except httpx.HTTPError:
         return JSONResponse(
             status_code=502,
-            content={"detail": "AI service unreachable", "error": str(exc)},
+            content={"detail": "AI service unreachable"},
         )
     finally:
         await client.aclose()

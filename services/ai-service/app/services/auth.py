@@ -18,6 +18,12 @@ __all__ = ["Actor", "AuthService"]
 
 RESERVED_ROLES = {"ADMIN", "LAWYER", "JUDGE"}
 
+# Every role the identity service can mint. Tokens carrying an unknown role are
+# rejected outright instead of being silently downgraded to CITIZEN.
+KNOWN_ROLES = frozenset(RESERVED_ROLES | {"CITIZEN"})
+
+REQUIRED_CLAIMS = ("user_id", "role", "exp")
+
 
 @dataclass(frozen=True, slots=True)
 class Actor:
@@ -36,16 +42,24 @@ class AuthService:
             bearer,
             self._secret,
             algorithms=["HS256"],
+            options={"verify_exp": True, "require": list(REQUIRED_CLAIMS)},
         )
         user_id = str(payload.get("user_id", ""))
-        role = str(payload.get("role", "CITIZEN")).upper()
+        role = str(payload.get("role", "")).upper()
         if not user_id:
             raise pyjwt.InvalidTokenError("token missing subject")
+        if role not in KNOWN_ROLES:
+            raise pyjwt.InvalidTokenError("token carrying an unknown role")
         return Actor(user_id=user_id, role=role)
 
     @staticmethod
     def _staff(role: str) -> bool:
         return role in RESERVED_ROLES
+
+    @classmethod
+    def is_staff(cls, role: str) -> bool:
+        """Public alias: whether a role may act on any asset (staff member)."""
+        return cls._staff(role)
 
     async def require_asset_access(self, actor: Actor, owner_id: str | None) -> None:
         """Raise ForbiddenError unless the actor may work on this asset.

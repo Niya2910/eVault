@@ -94,6 +94,7 @@ def _upload(
         "/assets/upload",
         files={"file": (name, BytesIO(content), "application/pdf")},
         data={"owner_id": "judge-1"},
+        headers=_bearer("JUDGE", user_id="judge-1"),
     )
     assert response.status_code == 201
     return response.json()
@@ -162,12 +163,12 @@ def test_verify_authorization_gap_closed(client: TestClient) -> None:
     own = client.post(
         "/assets/upload",
         files={"file": ("own.pdf", BytesIO(b"own"), "application/pdf")},
-        data={"owner_id": "citizen-a"},
+        headers=_bearer("CITIZEN", user_id="citizen-a"),
     ).json()["asset_id"]
     other = client.post(
         "/assets/upload",
         files={"file": ("other.pdf", BytesIO(b"other"), "application/pdf")},
-        data={"owner_id": "citizen-b"},
+        headers=_bearer("CITIZEN", user_id="citizen-b"),
     ).json()["asset_id"]
 
     # Anonymous caller -> 401
@@ -220,6 +221,7 @@ def test_metadata_idor_matrix(client: TestClient) -> None:
         "/assets/upload",
         files={"file": ("admin.pdf", BytesIO(b"admin"), "application/pdf")},
         data={"owner_id": "admin-1"},
+        headers=_bearer("ADMIN", user_id="admin-1"),
     )
     admin_asset = admin_uploaded.json()["asset_id"]
 

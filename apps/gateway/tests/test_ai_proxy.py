@@ -44,6 +44,7 @@ def _bearer(role: str = "ADMIN", email: str = "a@b.c") -> str:
 class FakeAIService:
     def __init__(self) -> None:
         self.seen_auth: str | None = None
+        self.seen_spoofed_header: str | None = None
 
     def build(self) -> FastAPI:
         fake = FastAPI(title="fake ai")
@@ -52,8 +53,13 @@ class FakeAIService:
         async def query(
             payload: dict[str, object],
             authorization: str | None = Header(default=None),
+            x_actor_user_id: str | None = Header(default=None, alias="X-Actor-User-Id"),
+            x_user_id: str | None = Header(default=None, alias="X-User-Id"),
         ) -> dict[str, object]:
             self.seen_auth = authorization
+            self.seen_spoofed_header = (
+                f"{x_actor_user_id}|{x_user_id}" if x_actor_user_id or x_user_id else None
+            )
             return {
                 "answer": "the witness affirmed attendance",
                 "confidence": "SUPPORTED",
@@ -127,6 +133,38 @@ def test_proxy_status_get_forwards_path() -> None:
 def test_proxy_requires_valid_bearer() -> None:
     c = TestClient(app)
     response = c.post("/api/ai/query", json={"question": "q"})
+    assert response.status_code == 401
+
+
+def test_proxy_strips_spoofable_identity_headers() -> None:
+    _fake_ai.seen_spoofed_header = None
+    client = _ai_client()
+    app.dependency_overrides[ai.ai_http_client] = lambda: client
+    try:
+        c = TestClient(app)
+        response = c.post(
+            "/api/ai/query",
+            json={"question": "who attended"},
+            headers={
+                "Authorization": _bearer(),
+                "X-Actor-User-Id": "attacker-9",
+                "X-User-Id": "admin",
+            },
+        )
+        assert response.status_code == 200
+        assert _fake_ai.seen_spoofed_header is None
+    finally:
+        asyncio.run(client.aclose())
+        app.dependency_overrides.clear()
+
+
+def test_proxy_rejects_unknown_role_token() -> None:
+    c = TestClient(app)
+    response = c.post(
+        "/api/ai/query",
+        json={"question": "q"},
+        headers={"Authorization": _bearer(role="PARALEGAL")},
+    )
     assert response.status_code == 401
 
 

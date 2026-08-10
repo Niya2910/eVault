@@ -18,7 +18,8 @@ from app.domain.exceptions import (
     ProviderNotConfiguredError,
     ProviderTaskError,
 )
-from app.services.auth import Actor, bearer_token
+from app.domain.models import AIStatusRecord
+from app.services.auth import RESERVED_ROLES, Actor, bearer_token
 from app.services.rag_service import ProviderNotReadyError
 
 router = APIRouter()
@@ -34,17 +35,21 @@ class IndexBody(BaseModel):
 
 
 def _map_domain_error(app: Exception) -> HTTPException:
-    mapping: tuple[tuple[type[Exception] | tuple[type[Exception], ...], int], ...] = (
-        (AssetNotFoundError, 404),
-        (ForbiddenError, 403),
-        (DocSupportError, 400),
-        (ProviderNotReadyError, 409),
-        (ProviderNotConfiguredError, 503),
-        ((AIDependencyError, ProviderTaskError, LLMProviderError), 502),
+    mapping: tuple[tuple[type[Exception] | tuple[type[Exception], ...], int, str], ...] = (
+        (AssetNotFoundError, 404, "document not found"),
+        (ForbiddenError, 403, "You may not access another user's document."),
+        (DocSupportError, 400, "This file type is not supported for AI intelligence."),
+        (ProviderNotReadyError, 409, "This document has not been indexed yet."),
+        (ProviderNotConfiguredError, 503, "AI provider is not configured"),
+        (
+            (AIDependencyError, ProviderTaskError, LLMProviderError),
+            502,
+            "AI service dependency failed",
+        ),
     )
-    for types, code in mapping:
+    for types, code, detail in mapping:
         if isinstance(app, types):
-            return HTTPException(status_code=code, detail=str(app))
+            return HTTPException(status_code=code, detail=detail)
     return HTTPException(status_code=500, detail="Internal AI service error")
 
 
@@ -72,14 +77,30 @@ async def version() -> dict[str, str]:
 
 @router.get("/api/ai/status/{asset_id}")
 async def get_ai_status(asset_id: str, ai: Ai, auth: Auth) -> dict[str, object]:
-    _actor, _token = auth  # authorization already checked
+    actor, token = auth
+    try:
+        allowed = await ai.can_access(asset_id=asset_id, actor=actor, bearer=token)
+    except Exception as exc:
+        raise _map_domain_error(exc) from exc
+    if not allowed:
+        raise HTTPException(status_code=403, detail="You may not access another user's document.")
     return ai.statuses.get(asset_id).to_dict()
 
 
 @router.get("/api/ai/status")
 async def list_ai_status(ai: Ai, auth: Auth) -> dict[str, object]:
-    _actor, _token = auth
-    return {"assets": [record.to_dict() for record in ai.statuses.records()]}
+    actor, token = auth
+    records = ai.statuses.records()
+    if actor.role not in RESERVED_ROLES:
+        accessible_records: list[AIStatusRecord] = []
+        for record in records:
+            try:
+                if await ai.can_access(asset_id=record.asset_id, actor=actor, bearer=token):
+                    accessible_records.append(record)
+            except Exception as exc:
+                raise _map_domain_error(exc) from exc
+        records = accessible_records
+    return {"assets": [record.to_dict() for record in records]}
 
 
 @router.post("/api/ai/index")

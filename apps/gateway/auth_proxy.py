@@ -2,6 +2,7 @@
 
 The gateway relays login/logout and current-user lookups. Asset routes enforce
 the bearer token; this module only proxies auth traffic and never stores tokens.
+Error detail is sanitized so internal hostnames/exceptions are never echoed.
 """
 
 import httpx
@@ -36,6 +37,13 @@ def _to_json_response(response: httpx.Response) -> Response:
     return JSONResponse(status_code=response.status_code, content=body)
 
 
+def _sanitize_unreachable(service: str) -> Response:
+    return JSONResponse(
+        status_code=502,
+        content={"detail": f"{service} unreachable"},
+    )
+
+
 @router.post("/login")
 async def proxy_login(
     body: LoginBody,
@@ -44,11 +52,8 @@ async def proxy_login(
     """Proxy a login request to the Identity Service."""
     try:
         response = await client.post(f"{_identity_base()}/auth/login", json=body.model_dump())
-    except httpx.HTTPError as exc:
-        return JSONResponse(
-            status_code=502,
-            content={"detail": "identity service unreachable", "error": str(exc)},
-        )
+    except httpx.HTTPError:
+        return _sanitize_unreachable("identity service")
     finally:
         await client.aclose()
     return _to_json_response(response)
@@ -61,11 +66,8 @@ async def proxy_logout(
     """Proxy a logout to the Identity Service."""
     try:
         response = await client.post(f"{_identity_base()}/auth/logout")
-    except httpx.HTTPError as exc:
-        return JSONResponse(
-            status_code=502,
-            content={"detail": "identity service unreachable", "error": str(exc)},
-        )
+    except httpx.HTTPError:
+        return _sanitize_unreachable("identity service")
     finally:
         await client.aclose()
     return _to_json_response(response)
@@ -80,11 +82,8 @@ async def proxy_me(
     headers = {"Authorization": authorization} if authorization else {}
     try:
         response = await client.get(f"{_identity_base()}/auth/me", headers=headers)
-    except httpx.HTTPError as exc:
-        return JSONResponse(
-            status_code=502,
-            content={"detail": "identity service unreachable", "error": str(exc)},
-        )
+    except httpx.HTTPError:
+        return _sanitize_unreachable("identity service")
     finally:
         await client.aclose()
     return _to_json_response(response)

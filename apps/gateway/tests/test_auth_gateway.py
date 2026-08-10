@@ -121,6 +121,28 @@ def test_assets_reject_expired_token() -> None:
     assert c.get("/api/assets", headers={"Authorization": _bearer(expired=True)}).status_code == 401
 
 
+def test_assets_reject_token_missing_required_claims() -> None:
+    c = TestClient(app)
+    now = datetime.datetime.now(datetime.UTC)
+    missing_claims = "Bearer " + pyjwt.encode(
+        {
+            "email": "x@y.z",
+            "exp": int((now + datetime.timedelta(hours=1)).timestamp()),
+        },
+        JWT_SECRET,
+        algorithm="HS256",
+    )
+    assert c.get("/api/assets", headers={"Authorization": missing_claims}).status_code == 401
+
+
+def test_assets_reject_unknown_role_token() -> None:
+    c = TestClient(app)
+    assert (
+        c.get("/api/assets", headers={"Authorization": _bearer(role="PARALEGAL")}).status_code
+        == 401
+    )
+
+
 def test_assets_reject_malformed_header() -> None:
     c = TestClient(app)
     assert c.get("/api/assets", headers={"Authorization": "JustAToken"}).status_code == 401

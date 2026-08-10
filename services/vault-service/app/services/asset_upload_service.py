@@ -77,6 +77,7 @@ class AssetUploadService:
         mime_type: str,
         data: BinaryIO,
         owner_id: str,
+        actor_user_id: str | None = None,
     ) -> LegalAsset:
         content = data.read()
         self.validate(filename, mime_type, len(content))
@@ -99,7 +100,7 @@ class AssetUploadService:
 
         self._audit.record(
             event_type=AuditEventType.ASSET_UPLOADED,
-            actor_user_id=owner_id,
+            actor_user_id=actor_user_id or owner_id,
             asset_id=str(asset.asset_id),
             metadata={"status": asset.status.value, "content_hash": content_hash},
         )

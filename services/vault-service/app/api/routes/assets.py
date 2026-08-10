@@ -1,6 +1,7 @@
 """Asset API routes for the Vault service."""
 
 from io import BytesIO
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile, status
 from fastapi.responses import Response
@@ -32,6 +33,19 @@ from app.services.bearer import bearer_claims
 router = APIRouter(prefix="/assets", tags=["assets"])
 
 
+def _parse_asset_id(asset_id: str) -> UUID:
+    """Normalise an asset-id path segment to a UUID or raise a clean 404.
+
+    Route params arrive as arbitrary strings; passing a malformed value to the
+    repository raises ValueError (500). We reject it up front with the same
+    404 a missing asset would produce, so no validation internals leak.
+    """
+    try:
+        return UUID(asset_id)
+    except (ValueError, AttributeError, TypeError) as exc:
+        raise HTTPException(status_code=404, detail=f"asset not found: {asset_id}") from exc
+
+
 def _resolve_access(
     *,
     asset_id: str,
@@ -47,6 +61,7 @@ def _resolve_access(
     claims = bearer_claims(authorization, get_vault_settings().jwt_secret)
     if claims is None:
         raise HTTPException(status_code=401, detail="invalid or missing bearer token")
+    _parse_asset_id(asset_id)
     actor_user_id, role = claims
     asset = repository.find_by_id(asset_id)
     if asset is None:
@@ -74,11 +89,23 @@ async def upload_asset(
     service: AssetUploadService = Depends(get_asset_upload_service),
     file: UploadFile = File(...),
     owner_id: str = Form(default="anonymous"),
+    authorization: str | None = Header(default=None),
 ) -> dict[str, object]:
     """Accept a multipart file, hash + AES-256-GCM encrypt, store, and anchor trust.
 
-    Errors: 400 unsupported type, 413 too large, 500 encryption/storage failure.
+    The endpoint requires a valid bearer token. The acting user id is taken from
+    the verified JWT, never from a client-supplied field, so the upload cannot be
+    attributed to, or owned by, an arbitrary user. A CITIZEN may only upload for
+    themselves; staff roles (ADMIN/LAWYER/JUDGE) may record an explicit owner.
+
+    Errors: 400 unsupported type, 401 missing/invalid token, 413 too large,
+    500 encryption/storage failure.
     """
+    claims = bearer_claims(authorization, get_vault_settings().jwt_secret)
+    if claims is None:
+        raise HTTPException(status_code=401, detail="invalid or missing bearer token")
+    actor_user_id, role = claims
+
     max_bytes = service.max_upload_bytes
     content = await _read_capped(file, max_bytes)
     if len(content) > max_bytes:
@@ -96,12 +123,17 @@ async def upload_asset(
     except FileTooLargeError as exc:
         raise HTTPException(status_code=413, detail=str(exc)) from exc
 
+    resolved_owner = actor_user_id
+    if role in STAFF_ROLES and owner_id and owner_id != "anonymous":
+        resolved_owner = owner_id
+
     try:
         asset = service.upload(
             filename=filename,
             mime_type=mime_type,
             data=BytesIO(content),
-            owner_id=owner_id,
+            owner_id=resolved_owner,
+            actor_user_id=actor_user_id,
         )
     except (EncryptionError, StorageError) as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
@@ -156,6 +188,7 @@ async def get_asset_content(
         raise HTTPException(status_code=401, detail="invalid or missing bearer token")
     actor_user_id, role = claims
     try:
+        _parse_asset_id(asset_id)
         plaintext, mime_type, _asset = service.get_content(
             asset_id=asset_id, actor_user_id=actor_user_id, role=role
         )

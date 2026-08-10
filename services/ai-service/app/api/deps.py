@@ -15,6 +15,7 @@ from app.domain.contracts import (
     LLMChatProvider,
     VectorStoreProvider,
 )
+from app.domain.exceptions import AIDependencyError, AssetNotFoundError, ForbiddenError
 from app.infrastructure.extractors.factory import get_document_text_extractor
 from app.infrastructure.factory import EmbeddingFactory, LLMFactory, VectorStoreFactory
 from app.services.ai_status import AIStatusStore
@@ -74,6 +75,23 @@ class AIDependencies:
             )
             self._rag = RagService(deps)
         return self._rag
+
+    async def can_access(self, asset_id: str, actor: Actor, bearer: str) -> bool:
+        """Ownership gate for the look-aside status registers.
+
+        Avoids constructing the full RAG pipeline (embedding/LLM/vector providers)
+        which may be unconfigured; uses only auth + vault metadata so the status
+        endpoints stay available and deny cross-tenant reads.
+        """
+        if self.auth.is_staff(actor.role):
+            return True
+        try:
+            metadata = await self.vault.get_asset_metadata(asset_id, bearer)
+            owner_id = str(metadata.get("owner_id") or "")
+            await self.auth.require_asset_access(actor, owner_id)
+            return True
+        except (ForbiddenError, AssetNotFoundError, AIDependencyError):
+            return False
 
     def actor_from(self, token: str) -> Actor:
         return self.auth.decode_token(token)

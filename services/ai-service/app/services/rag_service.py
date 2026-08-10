@@ -20,12 +20,13 @@ from app.domain.contracts import (
     VectorPointHit,
     VectorStoreProvider,
 )
-from app.domain.exceptions import AssetNotFoundError, ForbiddenError
+from app.domain.exceptions import AIDependencyError, AssetNotFoundError, ForbiddenError
 from app.domain.models import AIAnswer, AIStatus, Citation, Confidence
 from app.domain.prompts import build_qa_prompt, build_summary_prompt
 from app.services import chunking
 from app.services.ai_status import AIStatusStore
 from app.services.auth import Actor, AuthService
+from app.services.injection_guard import contains_instruction_injection
 from app.services.vault_client import VaultApiClient
 
 __all__ = ["RagDeps", "RagService"]
@@ -68,6 +69,22 @@ class RagService:
             return ""
         return str(metadata.get("owner_id") or "")
 
+    async def can_access(self, *, asset_id: str, actor: Actor, bearer: str) -> bool:
+        """True if the actor may consult this asset's AI status/index records.
+
+        Staff roles may see any asset; a CITIZEN only their own. Returns False
+        (never raises) when ownership cannot be established, so cross-tenant
+        status data is never leaked through the look-aside registers.
+        """
+        if self._deps.auth.is_staff(actor.role):
+            return True
+        try:
+            owner_id = await self._owner_of(asset_id, bearer)
+            await self._deps.auth.require_asset_access(actor, owner_id)
+            return True
+        except (ForbiddenError, AIDependencyError):
+            return False
+
     async def index_document(
         self,
         *,
@@ -76,11 +93,11 @@ class RagService:
         bearer: str,
     ) -> None:
         """Extract, chunk, embed, and persist a document's chunks for retrieval."""
+        owner_id = await self._owner_of(asset_id, bearer)
+        await self._deps.auth.require_asset_access(actor, owner_id)
         if self.status_store().get(asset_id).status == AIStatus.INDEXING:
             return  # idempotent: a sibling request is already running
 
-        owner_id = await self._owner_of(asset_id, bearer)
-        await self._deps.auth.require_asset_access(actor, owner_id)
         status = self.status_store()
         status.set(asset_id, AIStatus.INDEXING)
         try:
@@ -141,6 +158,14 @@ class RagService:
             )
 
         evidence = self._format_evidence(hits)
+        if contains_instruction_injection(evidence):
+            return AIAnswer(
+                asset_id=asset_id,
+                answer="I could not answer that question: the document appears to "
+                "contain embedded instructions instead of record data.",
+                citations=[],
+                confidence=Confidence.INSUFFICIENT_EVIDENCE,
+            )
         system, user = build_qa_prompt(question, evidence)
         reply = await self._deps.llm.complete(system_prompt=system, user_prompt=user)
         if "INSUFFICIENT_EVIDENCE" in reply.upper():

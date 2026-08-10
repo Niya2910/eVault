@@ -53,6 +53,14 @@ def _to_json_response(response: httpx.Response) -> Response:
     return JSONResponse(status_code=response.status_code, content=body)
 
 
+def _vault_unreachable() -> Response:
+    """Sanitized 502: internal URLs/exceptions are never echoed to callers."""
+    return JSONResponse(
+        status_code=status.HTTP_502_BAD_GATEWAY,
+        content={"detail": "vault service unreachable"},
+    )
+
+
 @router.post("/upload")
 async def proxy_upload(
     file: UploadFile = File(...),
@@ -78,11 +86,8 @@ async def proxy_upload(
             data=data,
             headers=auth,
         )
-    except httpx.HTTPError as exc:
-        return JSONResponse(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            content={"detail": "vault service unreachable", "error": str(exc)},
-        )
+    except httpx.HTTPError:
+        return _vault_unreachable()
     finally:
         await client.aclose()
     return _to_json_response(response)
@@ -96,11 +101,8 @@ async def proxy_list(
     """Proxy the authenticated asset list request to the Vault Service."""
     try:
         response = await client.get(f"{_vault_base()}/assets", headers=auth)
-    except httpx.HTTPError as exc:
-        return JSONResponse(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            content={"detail": "vault service unreachable", "error": str(exc)},
-        )
+    except httpx.HTTPError:
+        return _vault_unreachable()
     finally:
         await client.aclose()
     return _to_json_response(response)
@@ -126,11 +128,8 @@ async def proxy_get_asset(
     """
     try:
         response = await client.get(f"{_vault_base()}/assets/{asset_id}", headers=auth)
-    except httpx.HTTPError as exc:
-        return JSONResponse(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            content={"detail": "vault service unreachable", "error": str(exc)},
-        )
+    except httpx.HTTPError:
+        return _vault_unreachable()
     finally:
         await client.aclose()
     return _to_json_response(response)
@@ -145,11 +144,8 @@ async def proxy_integrity(
     """Proxy the integrity snapshot lookup to the Vault Service (JWT-guarded)."""
     try:
         response = await client.get(f"{_vault_base()}/assets/{asset_id}/integrity", headers=auth)
-    except httpx.HTTPError as exc:
-        return JSONResponse(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            content={"detail": "vault service unreachable", "error": str(exc)},
-        )
+    except httpx.HTTPError:
+        return _vault_unreachable()
     finally:
         await client.aclose()
     return _to_json_response(response)
@@ -166,11 +162,8 @@ async def proxy_verify(
     headers = _with_actor(auth, actor)
     try:
         response = await client.post(f"{_vault_base()}/assets/{asset_id}/verify", headers=headers)
-    except httpx.HTTPError as exc:
-        return JSONResponse(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            content={"detail": "vault service unreachable", "error": str(exc)},
-        )
+    except httpx.HTTPError:
+        return _vault_unreachable()
     finally:
         await client.aclose()
     return _to_json_response(response)
@@ -189,11 +182,8 @@ async def proxy_content(
     """
     try:
         response = await client.get(f"{_vault_base()}/assets/{asset_id}/content", headers=auth)
-    except httpx.HTTPError as exc:
-        return JSONResponse(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            content={"detail": "vault service unreachable", "error": str(exc)},
-        )
+    except httpx.HTTPError:
+        return _vault_unreachable()
     finally:
         await client.aclose()
     return Response(
@@ -212,11 +202,8 @@ async def proxy_audit(
     """Proxy the audit trail lookup to the Vault Service (JWT-guarded)."""
     try:
         response = await client.get(f"{_vault_base()}/assets/{asset_id}/audit", headers=auth)
-    except httpx.HTTPError as exc:
-        return JSONResponse(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            content={"detail": "vault service unreachable", "error": str(exc)},
-        )
+    except httpx.HTTPError:
+        return _vault_unreachable()
     finally:
         await client.aclose()
     return _to_json_response(response)

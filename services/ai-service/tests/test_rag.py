@@ -185,3 +185,19 @@ async def test_staff_can_index_any_document() -> None:
         asset_id="asset-1", actor=actor("judge-9", "JUDGE"), bearer=make_token("judge-9", "JUDGE")
     )
     assert rag.status_store().get("asset-1").status == AIStatus.INDEXED
+
+
+@pytest.mark.asyncio
+async def test_authz_precedes_idempotent_indexing_short_circuit() -> None:
+    """Security: an unauthorized citizen cannot learn/observe that a foreign
+    asset is currently being indexed (the idempotency shortcut must not run
+    before the ownership check)."""
+    vault = FakeVault()
+    vault.add("asset-1", "text", b"private settlement figures", "user-b")
+    rag = make_rag(vault=vault, min_score=0.5)
+    rag.status_store().set("asset-1", AIStatus.INDEXING)
+
+    with pytest.raises(ForbiddenError):
+        await rag.index_document(
+            asset_id="asset-1", actor=actor("user-a"), bearer=make_token("user-a")
+        )

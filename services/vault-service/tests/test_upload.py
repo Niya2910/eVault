@@ -155,6 +155,7 @@ def test_upload_endpoint_returns_summary(client: TestClient) -> None:
         "/assets/upload",
         files={"file": ("contract.pdf", BytesIO(b"legal bytes"), "application/pdf")},
         data={"owner_id": "judge-9"},
+        headers=_bearer("JUDGE"),
     )
     assert response.status_code == 201
     body = response.json()
@@ -165,10 +166,92 @@ def test_upload_endpoint_returns_summary(client: TestClient) -> None:
     assert body["owner_id"] == "judge-9"
 
 
+def test_upload_requires_bearer(client: TestClient) -> None:
+    response = client.post(
+        "/assets/upload",
+        files={"file": ("contract.pdf", BytesIO(b"legal bytes"), "application/pdf")},
+    )
+    assert response.status_code == 401
+
+
+def test_upload_citizen_owner_bound_to_token(client: TestClient) -> None:
+    response = client.post(
+        "/assets/upload",
+        files={"file": ("c.pdf", BytesIO(b"legal bytes"), "application/pdf")},
+        data={"owner_id": "evil-owner-id"},
+        headers=_bearer("CITIZEN", user_id="citizen-42"),
+    )
+    assert response.status_code == 201
+    assert response.json()["owner_id"] == "citizen-42"
+
+
+def test_upload_staff_may_set_explicit_owner(client: TestClient) -> None:
+    response = client.post(
+        "/assets/upload",
+        files={"file": ("c.pdf", BytesIO(b"legal bytes"), "application/pdf")},
+        data={"owner_id": "client-listed-owner"},
+        headers=_bearer("ADMIN"),
+    )
+    assert response.status_code == 201
+    assert response.json()["owner_id"] == "client-listed-owner"
+
+
+def test_upload_rejects_unknown_role_token(client: TestClient) -> None:
+    headers = _bearer("PARALEGAL")
+    response = client.post(
+        "/assets/upload",
+        files={"file": ("c.pdf", BytesIO(b"legal bytes"), "application/pdf")},
+        headers=headers,
+    )
+    assert response.status_code == 401
+
+
+def test_upload_rejects_expired_token(client: TestClient) -> None:
+    now = datetime.now(UTC)
+    token = pyjwt.encode(
+        {
+            "user_id": "u-1",
+            "email": "citizen@justicechain.local",
+            "role": "CITIZEN",
+            "organization_id": None,
+            "iat": int((now - timedelta(hours=2)).timestamp()),
+            "exp": int((now - timedelta(hours=1)).timestamp()),
+        },
+        "justicechain-dev-jwt-secret-change-me",
+        algorithm="HS256",
+    )
+    response = client.post(
+        "/assets/upload",
+        files={"file": ("c.pdf", BytesIO(b"legal bytes"), "application/pdf")},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert response.status_code == 401
+
+
+def test_upload_rejects_token_missing_required_claims(client: TestClient) -> None:
+    now = datetime.now(UTC)
+    token = pyjwt.encode(
+        {
+            "email": "citizen@justicechain.local",
+            "iat": int(now.timestamp()),
+            "exp": int((now + timedelta(hours=1)).timestamp()),
+        },
+        "justicechain-dev-jwt-secret-change-me",
+        algorithm="HS256",
+    )
+    response = client.post(
+        "/assets/upload",
+        files={"file": ("c.pdf", BytesIO(b"legal bytes"), "application/pdf")},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert response.status_code == 401
+
+
 def test_upload_unsupported_type_400(client: TestClient) -> None:
     response = client.post(
         "/assets/upload",
         files={"file": ("script.exe", BytesIO(b"x"), "application/octet-stream")},
+        headers=_bearer("JUDGE"),
     )
     assert response.status_code == 400
 
@@ -178,13 +261,22 @@ def test_upload_too_large_413(client: TestClient) -> None:
     response = client.post(
         "/assets/upload",
         files={"file": ("big.pdf", BytesIO(content), "application/pdf")},
+        headers=_bearer("JUDGE"),
     )
     assert response.status_code == 413
 
 
 def test_list_assets_newest_first(client: TestClient) -> None:
-    client.post("/assets/upload", files={"file": ("first.pdf", BytesIO(b"1"), "application/pdf")})
-    client.post("/assets/upload", files={"file": ("second.pdf", BytesIO(b"2"), "application/pdf")})
+    client.post(
+        "/assets/upload",
+        files={"file": ("first.pdf", BytesIO(b"1"), "application/pdf")},
+        headers=_bearer("JUDGE"),
+    )
+    client.post(
+        "/assets/upload",
+        files={"file": ("second.pdf", BytesIO(b"2"), "application/pdf")},
+        headers=_bearer("JUDGE"),
+    )
 
     response = client.get("/assets", headers=_bearer("JUDGE"))
     assert response.status_code == 200
@@ -201,12 +293,12 @@ def test_list_assets_citizen_unit_sees_only_own(client: TestClient) -> None:
     client.post(
         "/assets/upload",
         files={"file": ("mine.pdf", BytesIO(b"1"), "application/pdf")},
-        data={"owner_id": "citizen-1"},
+        headers=_bearer("CITIZEN", user_id="citizen-1"),
     )
     client.post(
         "/assets/upload",
         files={"file": ("theirs.pdf", BytesIO(b"2"), "application/pdf")},
-        data={"owner_id": "citizen-2"},
+        headers=_bearer("CITIZEN", user_id="citizen-2"),
     )
 
     mine = client.get("/assets", headers=_bearer("CITIZEN", user_id="citizen-1"))
@@ -220,7 +312,9 @@ def test_list_assets_citizen_unit_sees_only_own(client: TestClient) -> None:
 
 def test_get_asset_by_id(client: TestClient) -> None:
     created = client.post(
-        "/assets/upload", files={"file": ("case.pdf", BytesIO(b"data"), "application/pdf")}
+        "/assets/upload",
+        files={"file": ("case.pdf", BytesIO(b"data"), "application/pdf")},
+        headers=_bearer("ADMIN"),
     ).json()
     response = client.get(f"/assets/{created['asset_id']}", headers=_bearer("ADMIN"))
     assert response.status_code == 200
@@ -237,6 +331,7 @@ def test_get_asset_other_users_asset_403(client: TestClient) -> None:
         "/assets/upload",
         files={"file": ("case.pdf", BytesIO(b"data"), "application/pdf")},
         data={"owner_id": "somebody-else"},
+        headers=_bearer("JUDGE"),
     ).json()
     response = client.get(
         f"/assets/{created['asset_id']}", headers=_bearer("CITIZEN", user_id="citizen-x")
