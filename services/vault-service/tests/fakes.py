@@ -5,7 +5,7 @@ from hashlib import sha256
 
 from minio.error import S3Error
 
-from app.domain.blockchain import BlockchainAdapter, IntegrityRecord, LedgerStatus
+from app.domain.blockchain import AccessKeyAnchor, BlockchainAdapter, IntegrityRecord, LedgerStatus
 from app.domain.exceptions import StorageError
 from app.infrastructure.storage.storage_adapter import StorageAdapter
 
@@ -71,6 +71,7 @@ class FakeBlockchainAdapter(BlockchainAdapter):
 
     def __init__(self) -> None:
         self._records: dict[str, IntegrityRecord] = {}
+        self._access_keys: dict[str, AccessKeyAnchor] = {}
         self.fail_next_register = False
         self.register_calls: list[dict[str, object]] = []
 
@@ -107,6 +108,25 @@ class FakeBlockchainAdapter(BlockchainAdapter):
 
     def get_integrity_record(self, asset_id: str) -> IntegrityRecord | None:
         return self._records.get(asset_id)
+
+    def register_access_key(
+        self,
+        *,
+        asset_id: str,
+        key_digest: str,
+        actor_user_id: str,
+    ) -> AccessKeyAnchor:
+        digest = sha256(f"access:{asset_id}:{key_digest}".encode()).hexdigest()
+        anchor = AccessKeyAnchor(
+            transaction_id=f"ak-{digest[:32]}",
+            asset_id=asset_id,
+            key_digest=key_digest,
+            actor_user_id=actor_user_id,
+            timestamp=datetime.now(UTC),
+            status=LedgerStatus.COMMITTED,
+        )
+        self._access_keys[asset_id] = anchor
+        return anchor
 
 
 class _FakeResponse:

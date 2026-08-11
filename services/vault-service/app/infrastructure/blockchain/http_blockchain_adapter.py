@@ -9,7 +9,12 @@ from datetime import datetime
 import httpx
 from fastapi import status
 
-from app.domain.blockchain import BlockchainAdapter, IntegrityRecord, LedgerStatus
+from app.domain.blockchain import (
+    AccessKeyAnchor,
+    BlockchainAdapter,
+    IntegrityRecord,
+    LedgerStatus,
+)
 
 
 class BlockchainServiceError(Exception):
@@ -70,6 +75,40 @@ class HttpBlockchainAdapter(BlockchainAdapter):
             return None
         response.raise_for_status()
         return self._record_from_payload(response.json())
+
+    def _anchor_from_payload(self, payload: dict[str, object]) -> AccessKeyAnchor:
+        try:
+            timestamp = datetime.fromisoformat(str(payload["timestamp"]))
+            return AccessKeyAnchor(
+                transaction_id=str(payload["transaction_id"]),
+                asset_id=str(payload["asset_id"]),
+                key_digest=str(payload["key_digest"]),
+                actor_user_id=str(payload["actor_user_id"]),
+                timestamp=timestamp,
+                status=LedgerStatus(str(payload["status"])),
+            )
+        except (KeyError, ValueError) as exc:
+            raise BlockchainServiceError(f"malformed access-key anchor: {exc}") from exc
+
+    def register_access_key(
+        self,
+        *,
+        asset_id: str,
+        key_digest: str,
+        actor_user_id: str,
+    ) -> AccessKeyAnchor:
+        url = f"{self._base_url}/ledger/access-keys"
+        payload: dict[str, str] = {
+            "asset_id": asset_id,
+            "key_digest": key_digest,
+            "actor_user_id": actor_user_id,
+        }
+        try:
+            response = httpx.post(url, json=payload, timeout=self._timeout_seconds)
+            response.raise_for_status()
+        except httpx.HTTPError as exc:
+            raise BlockchainServiceError(f"access-key anchoring failed: {exc}") from exc
+        return self._anchor_from_payload(response.json())
 
 
 __all__ = ["BlockchainServiceError", "HttpBlockchainAdapter"]

@@ -9,14 +9,19 @@
     "test": "node --test lib/status.test.mjs lib/assets.test.mjs lib/auth.test.mjs lib/trust.test.mjs lib/ai.test.mjs"
   },
   "dependencies": {
+    "bootstrap": "^5.3.3",
+    "bootstrap-icons": "^1.11.3",
     "next": "^14.2.5",
+    "pdfjs-dist": "3.11.174",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1"
+    "react-dom": "^18.3.1",
+    "three": "^0.166.1"
   },
   "devDependencies": {
     "@types/node": "^20.14.15",
     "@types/react": "^18.3.3",
     "@types/react-dom": "^18.3.0",
+    "@types/three": "^0.185.4",
     "typescript": "^5.5.4"
   }
 }

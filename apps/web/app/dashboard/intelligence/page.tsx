@@ -1,8 +1,9 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 
+import PortalShell from "../../../components/PortalShell";
+import { Icon } from "../../../components/Icon";
 import {
   aiErrorMessage,
   aiStatusColor,
@@ -10,7 +11,7 @@ import {
   confidenceColor,
   confidenceLabel,
 } from "../../../lib/ai.mjs";
-import { canViewAll, getToken, getUser, isAuthenticated } from "../../../lib/auth.mjs";
+import { canViewAll, getToken, getUser } from "../../../lib/auth.mjs";
 
 const GATEWAY_URL = process.env.NEXT_PUBLIC_GATEWAY_URL || "http://localhost:8000";
 
@@ -52,7 +53,6 @@ type AnswerState =
   | { phase: "answer"; answer: AIAnswer };
 
 export default function IntelligencePage() {
-  const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
   const [assets, setAssets] = useState<Asset[]>([]);
   const [selectedId, setSelectedId] = useState("");
@@ -61,12 +61,8 @@ export default function IntelligencePage() {
   const [state, setState] = useState<AnswerState>({ phase: "idle" });
 
   useEffect(() => {
-    if (!isAuthenticated()) {
-      router.replace("/login");
-      return;
-    }
     setUser(getUser());
-  }, [router]);
+  }, []);
 
   const refreshAssets = useCallback(async () => {
     const token = getToken();
@@ -142,9 +138,7 @@ export default function IntelligencePage() {
     if (!assetId) return;
     setState({ phase: "loading", kind: "summarize" });
     try {
-      const payload = (await callAi("summarize", {
-        asset_id: assetId,
-      })) as AIAnswer;
+      const payload = (await callAi("summarize", { asset_id: assetId })) as AIAnswer;
       setState({ phase: "answer", answer: payload });
     } catch (error) {
       setState({ phase: "error", message: (error as Error).message });
@@ -152,62 +146,36 @@ export default function IntelligencePage() {
   }
 
   return (
-    <main
-      style={{
-        minHeight: "100vh",
-        background: "#0f172a",
-        color: "#e2e8f0",
-        padding: "2rem",
-        fontFamily: "system-ui, sans-serif",
-      }}
-    >
-      <div style={{ display: "flex", justifyContent: "space-between" }}>
-        <div>
-          <h1 style={{ marginTop: 0 }}>AI Intelligence</h1>
-          <p style={{ opacity: 0.7, marginTop: -8 }}>
-            Index legal documents, then ask grounded questions or generate summaries.
-            Answers are limited to the document&apos;s own content and cite their
-            sources.
-          </p>
-        </div>
-        <button onClick={() => router.push("/dashboard")} style={ghostButton}>
-          Platform status
-        </button>
+    <PortalShell active="intelligence">
+      <div className="mb-4">
+        <h1 className="h3 fw-semibold mb-1">AI Intelligence</h1>
+        <p className="text-dim mb-0" style={{ fontSize: "0.92rem" }}>
+          Index legal documents, then ask grounded questions or generate summaries.
+          Answers are limited to the document&apos;s own content and cite their sources.
+        </p>
       </div>
 
       {state.phase === "error" && (
-        <div
-          style={{
-            marginTop: "1rem",
-            padding: "0.8rem 1rem",
-            borderRadius: "8px",
-            border: "1px solid #ef4444",
-            color: "#fca5a5",
-          }}
-        >
-          {state.message}
+        <div className="glass-panel p-3 d-flex align-items-center gap-2 mb-3" style={{ borderColor: "var(--jc-bad)", color: "#fca5a5" }}>
+          <Icon name="exclamation-triangle-fill" size="1.1rem" />
+          <span>{state.message}</span>
         </div>
       )}
 
       {state.phase === "indexed" && (
-        <div
-          style={{
-            marginTop: "1rem",
-            padding: "0.8rem 1rem",
-            borderRadius: "8px",
-            border: "1px solid #22c55e",
-            color: "#86efac",
-          }}
-        >
-          Index finished for {state.status.asset_id}:{" "}
-          <strong>{aiStatusLabel(state.status.ai_status)}</strong>
+        <div className="glass-panel p-3 d-flex align-items-center gap-2 mb-3" style={{ borderColor: "var(--jc-ok)", color: "var(--jc-ok)" }}>
+          <Icon task="check" size="1.1rem" />
+          <span>
+            Index finished: <strong>{state.status.asset_id}</strong> → <strong>{aiStatusLabel(state.status.ai_status)}</strong>
+          </span>
         </div>
       )}
 
-      <section style={{ marginTop: "1.5rem" }}>
-        <h2 style={{ fontSize: "1.1rem" }}>1. Choose a document</h2>
+      <section className="glass-panel metal-edge p-4 mb-4">
+{/* UI fix: keep a single index — the circled-number icon duplicated the literal "1". */}
+          <h2 className="h6 fw-semibold mb-3">1 · Choose a document</h2>
         {assets.length === 0 ? (
-          <p style={{ opacity: 0.6 }}>No assets available. Upload a PDF or DOCX first.</p>
+          <p className="text-dim mb-0">No assets available. Upload a PDF or DOCX from the Secure Vault first.</p>
         ) : (
           <select
             value={selectedId}
@@ -215,7 +183,8 @@ export default function IntelligencePage() {
               setSelectedId(e.target.value);
               setState({ phase: "idle" });
             }}
-            style={selectStyle}
+            className="form-select form-select-glass"
+            style={{ maxWidth: 460 }}
           >
             <option value="">Select an asset…</option>
             {assets.map((asset) => (
@@ -228,111 +197,101 @@ export default function IntelligencePage() {
       </section>
 
       {selected && (
-        <section style={{ marginTop: "1.5rem" }}>
-          <h2 style={{ fontSize: "1.1rem" }}>
-            2. Work with {selected.asset_name}
-          </h2>
+        <section className="glass-panel metal-edge p-4 mb-4">
+          <h2 className="h6 fw-semibold mb-3">2 · Work with {selected.asset_name}</h2>
           {statuses[selected.asset_id] && (
-            <p style={{ opacity: 0.8 }}>
+            <p className="text-dim mb-3" style={{ fontSize: "0.9rem" }}>
               Index status:{" "}
-              <span
-                style={{
-                  color: aiStatusColor(statuses[selected.asset_id]),
-                  fontWeight: 600,
-                  textTransform: "uppercase",
-                }}
-              >
+              <span style={{ color: aiStatusColor(statuses[selected.asset_id]), fontWeight: 700, textTransform: "uppercase" }}>
                 {aiStatusLabel(statuses[selected.asset_id])}
               </span>
             </p>
           )}
-          <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap" }}>
+          <div className="d-flex gap-2 flex-wrap mb-3">
             <button
-              style={primaryButtonStyle}
+              type="button"
+              className="btn btn-glass btn-glass-accent d-inline-flex align-items-center gap-2"
               disabled={state.phase === "loading"}
-              onClick={() => indexAsset(selected.asset_id)}
+              onClick={() => void indexAsset(selected.asset_id)}
             >
-              {state.phase === "loading" && state.kind === "index"
-                ? "Indexing…"
-                : "Index for AI"}
+              {state.phase === "loading" && state.kind === "index" ? (
+                <><span className="spinner-border spinner-border-sm" role="status" aria-hidden="true" /> Indexing…</>
+              ) : (
+                <><Icon task="upload" size="1rem" /> Index for AI</>
+              )}
             </button>
             <button
-              style={ghostButton}
+              type="button"
+              className="btn btn-glass btn-glass-ghost d-inline-flex align-items-center gap-2"
               disabled={state.phase === "loading" || statuses[selected.asset_id] !== "INDEXED"}
-              onClick={() => summarize(selected.asset_id)}
+              onClick={() => void summarize(selected.asset_id)}
             >
-              {state.phase === "loading" && state.kind === "summarize"
-                ? "Summarizing…"
-                : "Summarize"}
+              {state.phase === "loading" && state.kind === "summarize" ? "Summarizing…" : <><Icon name="file-text-fill" size="1rem" /> Summarize</>}
             </button>
           </div>
 
-          <div style={{ marginTop: "1.25rem", display: "flex", gap: "0.5rem" }}>
+          <label htmlFor="ai-question" className="form-label small text-dim">
+            Ask a grounded question
+          </label>
+          <div className="d-flex gap-2">
             <input
+              id="ai-question"
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
+              className="form-control-glass flex-grow-1"
               placeholder="Ask a question grounded in this document…"
-              style={{ ...inputStyle, flex: 1 }}
             />
             <button
-              style={primaryButtonStyle}
+              type="button"
+              className="btn btn-glass btn-glass-accent d-inline-flex align-items-center gap-2"
               disabled={state.phase === "loading" || !question.trim()}
-              onClick={() => ask(selected.asset_id)}
+              onClick={() => void ask(selected.asset_id)}
             >
-              {state.phase === "loading" && state.kind === "ask" ? "Asking…" : "Ask"}
+              {state.phase === "loading" && state.kind === "ask" ? "Asking…" : <><Icon task="search" size="0.95rem" /> Ask</>}
             </button>
           </div>
         </section>
       )}
 
       {state.phase === "answer" && (
-        <AnswerCard
-          answer={state.answer}
-          onClose={() => setState({ phase: "idle" })}
-        />
+        <AnswerCard answer={state.answer} onClose={() => setState({ phase: "idle" })} />
       )}
-    </main>
+    </PortalShell>
   );
 }
 
 function AnswerCard({ answer, onClose }: { answer: AIAnswer; onClose: () => void }) {
   const color = confidenceColor(answer.confidence);
   return (
-    <div
-      style={{
-        marginTop: "2rem",
-        border: "1px solid #334155",
-        borderRadius: "12px",
-        padding: "1.2rem",
-        background: "#1e293b",
-      }}
-    >
-      <div style={{ display: "flex", justifyContent: "space-between" }}>
-        <strong style={{ color }}>{confidenceLabel(answer.confidence)}</strong>
-        <button style={ghostButton} onClick={onClose}>
-          Close
+    <div className="glass-panel metal-edge p-4">
+      <div className="d-flex align-items-center justify-content-between gap-2 flex-wrap">
+        <span className="glass-chip" style={{ color, borderColor: color, background: "transparent" }}>
+          <Icon task="verify" size="0.9rem" />
+          {confidenceLabel(answer.confidence)}
+        </span>
+        <button type="button" className="btn-icon" onClick={onClose} aria-label="Close answer">
+          <Icon task="close" size="1.05rem" />
         </button>
       </div>
-      <p style={{ fontSize: "1.05rem", lineHeight: 1.6 }}>{answer.answer}</p>
+      <p className="mt-3 mb-3" style={{ fontSize: "1.02rem", lineHeight: 1.65, whiteSpace: "pre-wrap" }}>
+        {answer.answer}
+      </p>
       {answer.citations && answer.citations.length > 0 && (
-        <div style={{ marginTop: "1rem" }}>
-          <div style={{ opacity: 0.7, fontWeight: 600 }}>Sources</div>
-          <ul style={{ listStyle: "none", padding: 0 }}>
+        <div className="mt-3">
+          <div className="text-dim fw-semibold mb-2">
+            <Icon name="link-45deg" size="0.95rem" className="me-1" />
+            Sources
+          </div>
+          <ul style={{ listStyle: "none", padding: 0, margin: 0 }}>
             {answer.citations.map((citation) => (
               <li
                 key={citation.chunk_id || citation.page_or_section}
-                style={{
-                  border: "1px solid #334155",
-                  borderRadius: "8px",
-                  padding: "0.6rem 0.9rem",
-                  marginTop: "0.5rem",
-                  background: "#0f172a",
-                }}
+                className="glass-row p-3 mb-2"
               >
-                <div style={{ opacity: 0.7, fontSize: "0.85rem" }}>
+                <div className="text-faint" style={{ fontSize: "0.8rem", fontWeight: 600 }}>
                   {citation.page_or_section || "chunk"}
                 </div>
-                <div style={{ fontSize: "0.9rem", opacity: 0.9 }}>
+                <div className="text-dim mt-1" style={{ fontSize: "0.9rem" }}>
                   {citation.text}
                 </div>
               </li>
@@ -340,46 +299,9 @@ function AnswerCard({ answer, onClose }: { answer: AIAnswer; onClose: () => void
           </ul>
         </div>
       )}
-      <p style={{ opacity: 0.6, fontSize: "0.8rem", marginTop: "0.75rem" }}>
-        Answers are generated from indexed chunks and cite the source text; they
-        are not legal advice.
+      <p className="text-faint mt-3 mb-0" style={{ fontSize: "0.78rem" }}>
+        Answers are generated from indexed chunks and cite the source text; they are not legal advice.
       </p>
     </div>
   );
 }
-
-const selectStyle = {
-  background: "#1e293b",
-  color: "#e2e8f0",
-  border: "1px solid #334155",
-  borderRadius: "8px",
-  padding: "0.6rem 0.9rem",
-  minWidth: "260px",
-} as const;
-
-const inputStyle = {
-  background: "#1e293b",
-  color: "#e2e8f0",
-  border: "1px solid #334155",
-  borderRadius: "8px",
-  padding: "0.6rem 0.9rem",
-} as const;
-
-const primaryButtonStyle = {
-  padding: "0.6rem 1.2rem",
-  borderRadius: "8px",
-  background: "#38bdf8",
-  color: "#0f172a",
-  border: "none",
-  fontWeight: 600,
-  cursor: "pointer",
-} as const;
-
-const ghostButton = {
-  background: "none",
-  border: "1px solid #334155",
-  color: "#94a3b8",
-  borderRadius: "6px",
-  padding: "0.3rem 0.8rem",
-  cursor: "pointer",
-} as const;

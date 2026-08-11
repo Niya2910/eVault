@@ -9,8 +9,10 @@ from collections.abc import Iterator
 from threading import Lock
 
 from app.domain.ledger import (
+    AccessKeyRecord,
     BlockchainAdapter,
     IntegrityRecord,
+    deterministic_access_key_id,
     deterministic_transaction_id,
     utc_now,
 )
@@ -21,6 +23,7 @@ class DemoLedgerAdapter(BlockchainAdapter):
 
     def __init__(self) -> None:
         self._ledger: dict[str, IntegrityRecord] = {}
+        self._access_keys: dict[str, AccessKeyRecord] = {}
         self._lock = Lock()
 
     def __iter__(self) -> Iterator[IntegrityRecord]:
@@ -56,6 +59,28 @@ class DemoLedgerAdapter(BlockchainAdapter):
         if record is None:
             return False
         return record.content_hash == content_hash
+
+    def record_access_key(
+        self,
+        *,
+        asset_id: str,
+        key_digest: str,
+        actor_user_id: str,
+    ) -> AccessKeyRecord:
+        record = AccessKeyRecord(
+            transaction_id=deterministic_access_key_id(asset_id, key_digest),
+            asset_id=asset_id,
+            key_digest=key_digest,
+            actor_user_id=actor_user_id,
+            timestamp=utc_now(),
+        )
+        with self._lock:
+            self._access_keys[asset_id] = record
+        return record
+
+    def get_access_key_record(self, asset_id: str) -> AccessKeyRecord | None:
+        with self._lock:
+            return self._access_keys.get(asset_id)
 
     def count(self) -> int:
         with self._lock:

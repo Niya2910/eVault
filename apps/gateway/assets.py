@@ -6,8 +6,9 @@ gateway performs no encryption and no direct storage access.
 
 import httpx
 import jwt as pyjwt
-from fastapi import APIRouter, Depends, File, Form, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Header, UploadFile, status
 from fastapi.responses import JSONResponse, Response
+from pydantic import BaseModel
 
 from apps.gateway.auth import get_actor_header, get_bearer_header
 from apps.gateway.config import get_gateway_settings
@@ -15,6 +16,10 @@ from apps.gateway.config import get_gateway_settings
 router = APIRouter(prefix="/api/assets", tags=["assets"])
 
 STAFF_ROLES = {"ADMIN", "LAWYER", "JUDGE"}
+
+
+class AccessKeyBody(BaseModel):
+    access_key: str
 
 
 def _resolve_owner(bearer: str, requested: str | None) -> str | None:
@@ -174,14 +179,20 @@ async def proxy_content(
     asset_id: str,
     client: httpx.AsyncClient = Depends(upload_http_client),
     auth: dict[str, str] = Depends(get_bearer_header),
+    access_key: str | None = Header(default=None, alias="X-Access-Key"),
 ) -> Response:
     """Proxy the decrypted document content request to the Vault Service.
 
     The authoritative JWT check happens downstream in the vault; this proxy only
-    forwards the caller's token and streams the body back.
+    forwards the caller's token and streams the body back. When the caller holds
+    a judge-issued access key it is forwarded too, so a lawyer may unlock a
+    document and read its contents without any token being placed in a URL.
     """
+    headers = dict(auth)
+    if access_key:
+        headers["X-Access-Key"] = access_key
     try:
-        response = await client.get(f"{_vault_base()}/assets/{asset_id}/content", headers=auth)
+        response = await client.get(f"{_vault_base()}/assets/{asset_id}/content", headers=headers)
     except httpx.HTTPError:
         return _vault_unreachable()
     finally:
@@ -191,6 +202,47 @@ async def proxy_content(
         media_type=response.headers.get("content-type", "application/octet-stream"),
         status_code=response.status_code,
     )
+
+
+@router.post("/{asset_id}/access-key")
+async def proxy_create_access_key(
+    asset_id: str,
+    client: httpx.AsyncClient = Depends(upload_http_client),
+    auth: dict[str, str] = Depends(get_bearer_header),
+    actor: dict[str, str] = Depends(get_actor_header),
+) -> Response:
+    """Proxy a Judge's access-key generation to the Vault Service (JWT-guarded)."""
+    headers = _with_actor(auth, actor)
+    try:
+        response = await client.post(
+            f"{_vault_base()}/assets/{asset_id}/access-key", headers=headers
+        )
+    except httpx.HTTPError:
+        return _vault_unreachable()
+    finally:
+        await client.aclose()
+    return _to_json_response(response)
+
+
+@router.post("/{asset_id}/unlock")
+async def proxy_unlock_asset(
+    asset_id: str,
+    body: AccessKeyBody,
+    client: httpx.AsyncClient = Depends(upload_http_client),
+    auth: dict[str, str] = Depends(get_bearer_header),
+) -> Response:
+    """Proxy an access-key unlock attempt to the Vault Service (JWT-guarded)."""
+    try:
+        response = await client.post(
+            f"{_vault_base()}/assets/{asset_id}/unlock",
+            json=body.model_dump(),
+            headers=auth,
+        )
+    except httpx.HTTPError:
+        return _vault_unreachable()
+    finally:
+        await client.aclose()
+    return _to_json_response(response)
 
 
 @router.get("/{asset_id}/audit")

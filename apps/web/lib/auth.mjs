@@ -2,13 +2,14 @@ export const ROLES = {
   ADMIN: "ADMIN",
   JUDGE: "JUDGE",
   LAWYER: "LAWYER",
-  CITIZEN: "CITIZEN",
 };
 
 export const AUTH_TOKEN_KEY = "justicechain.token";
 export const AUTH_USER_KEY = "justicechain.user";
 
-const CAN_UPLOAD = new Set([ROLES.ADMIN, ROLES.LAWYER]);
+// NEW RBAC: upload granted to JUDGE, LAWYER and ADMIN.
+// (Previously only ADMIN + LAWYER — JUDGE was wrongly excluded.)
+const CAN_UPLOAD = new Set([ROLES.JUDGE, ROLES.LAWYER, ROLES.ADMIN]);
 const CAN_VIEW_ALL = new Set([ROLES.ADMIN, ROLES.LAWYER, ROLES.JUDGE]);
 const CAN_DELETE = new Set([ROLES.ADMIN]);
 const CAN_VERIFY = new Set([ROLES.JUDGE]);
@@ -27,6 +28,18 @@ export function canDelete(role) {
 
 export function canVerify(role) {
   return CAN_VERIFY.has(role);
+}
+
+export function canGenerateKeys(role) {
+  // RBAC: JUDGE and ADMIN may generate single-use access keys in Judge Lock.
+  return role === ROLES.JUDGE || role === ROLES.ADMIN;
+}
+
+export function canUnlock(role) {
+  // RBAC: only LAWYER may unlock with a Judge-issued key. Judges generate keys
+  // (see canGenerateKeys), so the Unlock action is hidden for JUDGE as well as
+  // ADMIN.
+  return role === ROLES.LAWYER;
 }
 
 export function hasRole(user, role) {

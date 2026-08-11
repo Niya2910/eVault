@@ -1,9 +1,13 @@
 """Decrypted-content retrieval for the Vault service.
 
 The AI service fetches decrypted content through this service. Never touches
-the encryption key or the storage bucket directly. Access control mirrors the
-asset ownership rule: staff may read any asset, a citizen may read only their
-own.
+the encryption key or the storage bucket directly.
+
+Access control: a caller may read an asset's content if they are staff
+(ADMIN/LAWYER/JUDGE), if they own the asset, or if they present a valid
+judge-issued access key via ``X-Access-Key``. The access-key path lets any
+authenticated role (e.g. a citizen) unlock content that the judge has shared,
+without relaxing the ownership gate for non-staff.
 """
 
 from __future__ import annotations
@@ -13,8 +17,9 @@ from app.domain.exceptions import AssetNotFoundError, EncryptionError, Forbidden
 from app.domain.repositories.asset_repository import AssetRepository
 from app.infrastructure.storage.storage_adapter import StorageAdapter
 from app.services.encryption_service import EncryptionService
+from app.services.share_key_service import ShareKeyService
 
-__all__ = ["AssetContentService"]
+__all__ = ["STAFF_ROLES", "AssetContentService"]
 
 STAFF_ROLES = {"ADMIN", "LAWYER", "JUDGE"}
 
@@ -26,10 +31,12 @@ class AssetContentService:
         repository: AssetRepository,
         storage: StorageAdapter,
         encryption: EncryptionService,
+        access_keys: ShareKeyService,
     ) -> None:
         self._repository = repository
         self._storage = storage
         self._encryption = encryption
+        self._access_keys = access_keys
 
     def get_content(
         self,
@@ -37,11 +44,18 @@ class AssetContentService:
         asset_id: str,
         actor_user_id: str,
         role: str,
+        access_key: str | None,
     ) -> tuple[bytes, str, LegalAsset]:
         asset = self._repository.find_by_id(asset_id)
         if asset is None:
             raise AssetNotFoundError(asset_id)
-        self._authorize(actor_user_id=actor_user_id, role=role.upper(), owner_id=asset.owner_id)
+        self._authorize(
+            actor_user_id=actor_user_id,
+            role=role,
+            owner_id=asset.owner_id,
+            access_key=access_key,
+            asset_id=asset_id,
+        )
         blob = self._storage.download(asset.storage_key)
         try:
             plaintext = self._encryption.decrypt_blob(blob)
@@ -49,10 +63,21 @@ class AssetContentService:
             raise EncryptionError("failed to decrypt asset content") from exc
         return plaintext, asset.mime_type, asset
 
-    @staticmethod
-    def _authorize(*, actor_user_id: str, role: str, owner_id: str) -> None:
+    def _authorize(
+        self,
+        *,
+        actor_user_id: str,
+        role: str,
+        owner_id: str,
+        access_key: str | None,
+        asset_id: str,
+    ) -> None:
         if role in STAFF_ROLES:
             return
         if actor_user_id and actor_user_id == owner_id:
             return
-        raise ForbiddenError("You may not read another user's document.")
+        if self._access_keys.has_valid_key(asset_id, access_key):
+            return
+        raise ForbiddenError(
+            "unlock this document with a judge-issued access key to read its contents"
+        )

@@ -35,10 +35,14 @@ class IndexBody(BaseModel):
 
 
 def _map_domain_error(app: Exception) -> HTTPException:
+    if isinstance(app, DocSupportError):
+        return HTTPException(
+            status_code=400,
+            detail=str(app) or "This file type is not supported for AI intelligence.",
+        )
     mapping: tuple[tuple[type[Exception] | tuple[type[Exception], ...], int, str], ...] = (
         (AssetNotFoundError, 404, "document not found"),
         (ForbiddenError, 403, "You may not access another user's document."),
-        (DocSupportError, 400, "This file type is not supported for AI intelligence."),
         (ProviderNotReadyError, 409, "This document has not been indexed yet."),
         (ProviderNotConfiguredError, 503, "AI provider is not configured"),
         (

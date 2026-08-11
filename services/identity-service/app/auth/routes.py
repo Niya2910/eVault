@@ -1,9 +1,11 @@
 """Auth API routes: login, logout, and current-user lookups."""
 
 import os
+from threading import Lock
+from time import time
 
 import jwt
-from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
@@ -15,6 +17,42 @@ from app.auth.user_store import AuthUser
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 _revoked_tokens: set[str] = set()
+
+MAX_LOGIN_ATTEMPTS = 5
+LOGIN_LOCKOUT_SECONDS = 30.0
+_lock = Lock()
+_login_failures: dict[tuple[str, str], list[float]] = {}
+
+
+def _login_key(email: str, client_ip: str | None) -> tuple[str, str]:
+    return email.strip().lower(), client_ip or "unknown"
+
+
+def _enforce_login_lockout(email: str, client_ip: str | None) -> None:
+    key = _login_key(email, client_ip)
+    now = time()
+    with _lock:
+        recent = [t for t in _login_failures.get(key, []) if now - t < LOGIN_LOCKOUT_SECONDS]
+        _login_failures[key] = recent
+        attempts = len(recent)
+    if attempts >= MAX_LOGIN_ATTEMPTS:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=(
+                "too many failed login attempts; "
+                f"try again in {int(LOGIN_LOCKOUT_SECONDS)} seconds"
+            ),
+        )
+
+
+def _note_login_failure(email: str, client_ip: str | None) -> None:
+    with _lock:
+        _login_failures.setdefault(_login_key(email, client_ip), []).append(time())
+
+
+def _clear_login_failures(email: str, client_ip: str | None) -> None:
+    with _lock:
+        _login_failures.pop(_login_key(email, client_ip), None)
 
 
 class LoginRequest(BaseModel):
@@ -52,14 +90,19 @@ def _extract_bearer(authorization: str | None) -> str:
 @router.post("/login")
 def login(
     body: LoginRequest,
+    request: Request,
     service: TokenService = Depends(get_token_service),
     store: UserStore = Depends(get_user_store),
 ) -> JSONResponse:
+    client_ip = request.client.host if request.client is not None else None
+    _enforce_login_lockout(body.email, client_ip)
     user = store.authenticate(body.email, body.password)
     if user is None:
+        _note_login_failure(body.email, client_ip)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid email or password"
         )
+    _clear_login_failures(body.email, client_ip)
     token, expires_in = service.issue_token(user)
     response = JSONResponse(
         status_code=status.HTTP_200_OK,

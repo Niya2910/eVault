@@ -17,6 +17,8 @@ os.environ.setdefault("IDENTITY_SERVICE_URL", "http://identity-service:8000")
 os.environ.setdefault("VAULT_SERVICE_URL", "http://vault-service:8000")
 os.environ.setdefault("UPLOAD_TIMEOUT_SECONDS", "30.0")
 
+from fastapi import Header, Response
+
 from apps.gateway import assets
 from apps.gateway.main import app
 
@@ -43,6 +45,7 @@ def _bearer(role: str = "ADMIN", email: str = "a@b.c") -> str:
 def _build_fake_vault() -> FastAPI:
     fake = FastAPI(title="fake vault")
     captured: dict[str, object] = {}
+    content_captured: dict[str, object] = {}
 
     @fake.post("/assets/upload")
     async def upload_asset(
@@ -66,11 +69,28 @@ def _build_fake_vault() -> FastAPI:
     async def get_asset(asset_id: str) -> dict[str, object]:
         return {"asset_id": asset_id, "asset_name": "meta"}
 
-    captured_and_build: tuple[dict[str, object], FastAPI] = (captured, fake)
+    @fake.get("/assets/{asset_id}/content")
+    async def get_content(
+        asset_id: str,
+        x_access_key: str | None = Header(default=None, alias="X-Access-Key"),
+    ):
+        content_captured["asset_id"] = asset_id
+        content_captured["access_key"] = x_access_key
+        return Response("bytes", media_type="application/pdf")
+
+    @fake.post("/assets/{asset_id}/unlock")
+    async def unlock_asset(asset_id: str, body: dict[str, object]) -> dict[str, object]:
+        return {"asset_id": asset_id, "key_id": str(body.get("access_key"))}
+
+    captured_and_build: tuple[dict[str, object], dict[str, object], FastAPI] = (
+        captured,
+        content_captured,
+        fake,
+    )
     return captured_and_build
 
 
-_captured_upload, _fake_vault = _build_fake_vault()
+_captured_upload, _captured_content, _fake_vault = _build_fake_vault()
 
 
 def _vault_client() -> httpx.AsyncClient:
@@ -179,6 +199,53 @@ def test_proxy_get_asset_integrity_still_forwarded() -> None:
         c = TestClient(app)
         response = c.get("/api/assets/asset-9/integrity", headers={"Authorization": _bearer()})
         assert response.status_code == 404
+    finally:
+        asyncio.run(client.aclose())
+        app.dependency_overrides.clear()
+
+
+def test_proxy_content_forwards_access_key_header() -> None:
+    client = _vault_client()
+    app.dependency_overrides[assets.upload_http_client] = lambda: client
+    try:
+        c = TestClient(app)
+        response = c.get(
+            "/api/assets/asset-9/content",
+            headers={"Authorization": _bearer(), "X-Access-Key": "secret-key-123"},
+        )
+        assert response.status_code == 200
+        assert response.content == b"bytes"
+        assert _captured_content["asset_id"] == "asset-9"
+        assert _captured_content["access_key"] == "secret-key-123"
+    finally:
+        asyncio.run(client.aclose())
+        app.dependency_overrides.clear()
+
+
+def test_proxy_unlock_forwards_body_to_vault() -> None:
+    client = _vault_client()
+    app.dependency_overrides[assets.upload_http_client] = lambda: client
+    try:
+        c = TestClient(app)
+        response = c.post(
+            "/api/assets/asset-9/unlock",
+            json={"access_key": "pasted-key"},
+            headers={"Authorization": _bearer()},
+        )
+        assert response.status_code == 200
+        assert response.json() == {"asset_id": "asset-9", "key_id": "pasted-key"}
+    finally:
+        asyncio.run(client.aclose())
+        app.dependency_overrides.clear()
+
+
+def test_proxy_unlock_without_bearer_is_401() -> None:
+    client = _vault_client()
+    app.dependency_overrides[assets.upload_http_client] = lambda: client
+    try:
+        c = TestClient(app)
+        response = c.post("/api/assets/asset-9/unlock", json={"access_key": "x"})
+        assert response.status_code == 401
     finally:
         asyncio.run(client.aclose())
         app.dependency_overrides.clear()

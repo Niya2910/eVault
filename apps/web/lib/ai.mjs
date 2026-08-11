@@ -59,13 +59,15 @@ export function aiErrorMessage(status, body, fallback) {
     case 401:
       return "Your session token was not accepted. Please sign in again.";
     case 403:
-      return "You may not access this asset. Index and questions are limited to the owning citizen.";
+      return "You may not access this asset. Index and questions are limited to the document owner.";
     case 404:
       return "Asset not found in the vault.";
     case 409:
       return "Document is not indexed yet. Index it before asking or summarizing.";
     case 503:
       return "No AI provider is configured on the server (missing OpenAI key/model).";
+    case 502:
+      return "The AI service failed while processing the request. Check that the LLM provider is reachable and try again.";
     default:
       return fallback || "The AI request failed. Please try again.";
   }

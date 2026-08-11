@@ -10,7 +10,7 @@ logger = get_logger(__name__)
 
 SERVICE_NAME = "blockchain-service"
 SERVICE_VERSION = "0.1.0"
-SERVICE_DESCRIPTION = "Demo blockchain integrity ledger for JusticeChain OS (no real Hyperledger)"
+SERVICE_DESCRIPTION = "Blockchain integrity ledger for JusticeChain OS (durable PostgreSQL backend)"
 
 settings = get_blockchain_settings()
 

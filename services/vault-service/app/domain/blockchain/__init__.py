@@ -34,6 +34,28 @@ class IntegrityRecord:
         }
 
 
+@dataclass(frozen=True)
+class AccessKeyAnchor:
+    """The ledger's commit for a blinded judge-issued access key."""
+
+    transaction_id: str
+    asset_id: str
+    key_digest: str
+    actor_user_id: str
+    timestamp: datetime
+    status: LedgerStatus = LedgerStatus.COMMITTED
+
+    def to_dict(self) -> dict[str, str]:
+        return {
+            "transaction_id": self.transaction_id,
+            "asset_id": self.asset_id,
+            "key_digest": self.key_digest,
+            "actor_user_id": self.actor_user_id,
+            "timestamp": self.timestamp.isoformat(),
+            "status": self.status.value,
+        }
+
+
 class BlockchainAdapter(ABC):
     """Contract for registering and reading integrity records.
 
@@ -54,8 +76,18 @@ class BlockchainAdapter(ABC):
     @abstractmethod
     def get_integrity_record(self, asset_id: str) -> IntegrityRecord | None: ...
 
+    @abstractmethod
+    def register_access_key(
+        self,
+        *,
+        asset_id: str,
+        key_digest: str,
+        actor_user_id: str,
+    ) -> AccessKeyAnchor: ...
+
 
 __all__ = [
+    "AccessKeyAnchor",
     "BlockchainAdapter",
     "IntegrityRecord",
     "LedgerStatus",

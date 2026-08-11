@@ -1,38 +1,23 @@
-"""PDF document text extractor backed by pypdf."""
+"""PDF document text extractor backed by IBM Docling (structured Markdown).
+
+The legacy per-page ``pypdf`` reader is replaced by Docling, which preserves
+headings, tables, and multi-column reading order in the exported Markdown. Each
+heading/page segment becomes a SourceChunk that feeds the RAG chunks consumed by
+the summarization and grounded-QA prompts.
+"""
 
 from __future__ import annotations
 
-from io import BytesIO
+from app.infrastructure.extractors.docling_extractor import (
+    SUPPORTED_DOCLING_TYPES,
+    DoclingDocumentTextExtractor,
+    extract_ai_ready_markdown,
+)
 
-from pypdf import PdfReader
+__all__ = ["SUPPORTED_PDF_TYPES", "PdfDocumentTextExtractor", "extract_ai_ready_markdown"]
 
-from app.domain.contracts import DocumentTextExtractor, SourceChunk
-
-__all__ = ["PdfDocumentTextExtractor"]
-
-SUPPORTED_PDF_TYPES = {"application/pdf", "application/x-pdf", "pdf"}
+SUPPORTED_PDF_TYPES = SUPPORTED_DOCLING_TYPES
 
 
-class PdfDocumentTextExtractor(DocumentTextExtractor):
-    """Extracts one SourceChunk per physical page of a PDF."""
-
-    def extract(self, *, asset_id: str, mime_type: str, bytes_: bytes) -> list[SourceChunk]:
-        if mime_type not in SUPPORTED_PDF_TYPES:
-            raise ValueError(f"unsupported pdf mime_type: {mime_type!r}")
-        if not bytes_:
-            raise ValueError("empty PDF payload")
-
-        reader = PdfReader(BytesIO(bytes_))
-        chunks: list[SourceChunk] = []
-        for index, page in enumerate(reader.pages, start=1):
-            text = (page.extract_text() or "").strip()
-            if not text:
-                text = "[page with no readable text]"
-            chunks.append(
-                SourceChunk(
-                    source="pdf",
-                    page_or_section=f"page {index}",
-                    text=text,
-                )
-            )
-        return chunks
+class PdfDocumentTextExtractor(DoclingDocumentTextExtractor):
+    """Docling-backed PDF extractor; returns one SourceChunk per heading/page."""

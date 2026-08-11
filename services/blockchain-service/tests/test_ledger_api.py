@@ -64,3 +64,39 @@ async def test_ledger_adapter_shared_through_di() -> None:
     adapter = deps.get_demo_ledger()
     assert adapter.count() >= 0
     assert isinstance(adapter, DemoLedgerAdapter)
+
+
+async def test_register_access_key_anchor_201() -> None:
+    async with await _client() as client:
+        response = await client.post(
+            "/ledger/access-keys",
+            json={
+                "asset_id": "asset-9",
+                "key_digest": "d3adbeef",
+                "actor_user_id": "judge-1",
+            },
+        )
+    assert response.status_code == 201
+    body = response.json()
+    assert body["asset_id"] == "asset-9"
+    assert body["key_digest"] == "d3adbeef"
+    assert body["actor_user_id"] == "judge-1"
+    assert body["status"] == "COMMITTED"
+    assert body["transaction_id"].startswith("ak-")
+
+
+async def test_get_access_key_anchor_200_and_404() -> None:
+    async with await _client() as client:
+        await client.post(
+            "/ledger/access-keys",
+            json={
+                "asset_id": "asset-10",
+                "key_digest": "feedface",
+                "actor_user_id": "judge-2",
+            },
+        )
+        ok = await client.get("/ledger/access-keys/asset-10")
+        assert ok.status_code == 200
+        assert ok.json()["key_digest"] == "feedface"
+        missing = await client.get("/ledger/access-keys/missing")
+        assert missing.status_code == 404

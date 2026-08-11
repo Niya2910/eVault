@@ -44,6 +44,7 @@ class RagDeps:
     chunk_size: int = 1500
     chunk_overlap: int = 150
     top_k: int = 5
+    summary_top_k: int = 8
     min_score: float = -1.0
 
 
@@ -194,11 +195,14 @@ class RagService:
         await self._authorize(asset_id, actor, bearer)
         await self._require_indexed(asset_id)
 
-        query_embedding = await self._deps.embedding.embed("summarize the document")
+        # Wider retrieval envelope for summaries so the model sees enough of the
+        # document to produce a coherent high-level recap (5 chunks is tuned for
+        # point Q&A, not for whole-document summarization).
+        query_embedding = await self._deps.embedding.embed("summarize the full document")
         hits = await self._deps.vector_store.search(
             embedding=query_embedding,
             asset_id=asset_id,
-            top_k=self._deps.top_k,
+            top_k=self._deps.summary_top_k,
             min_score=self._deps.min_score,
         )
         if not hits:
@@ -209,8 +213,23 @@ class RagService:
                 confidence=Confidence.INSUFFICIENT_EVIDENCE,
             )
         evidence = self._format_evidence(hits)
+        if contains_instruction_injection(evidence):
+            return AIAnswer(
+                asset_id=asset_id,
+                answer="I could not summarize this document: the document appears to "
+                "contain embedded instructions instead of record data.",
+                citations=[],
+                confidence=Confidence.INSUFFICIENT_EVIDENCE,
+            )
         system, user = build_summary_prompt(evidence)
         reply = await self._deps.llm.complete(system_prompt=system, user_prompt=user)
+        if "INSUFFICIENT_EVIDENCE" in reply.upper():
+            return AIAnswer(
+                asset_id=asset_id,
+                answer="This document does not contain the evidence needed for a summary.",
+                citations=[],
+                confidence=Confidence.INSUFFICIENT_EVIDENCE,
+            )
         citations = [
             Citation(
                 chunk_id=hit.point.chunk_id,

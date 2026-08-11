@@ -1,8 +1,18 @@
 import type { Metadata } from "next";
+import dynamic from "next/dynamic";
+import { Suspense } from "react";
+
+import "bootstrap/dist/css/bootstrap.min.css";
+import "bootstrap-icons/font/bootstrap-icons.css";
+import "./globals.css";
+
+const ThreeBackground = dynamic(() => import("../components/ThreeBackground"), {
+  ssr: false,
+});
 
 export const metadata: Metadata = {
-  title: "JusticeChain OS",
-  description: "Blockchain eVault for legal records",
+  title: "JusticeChain OS — State eVault",
+  description: "Blockchain eVault for legal records · encrypted, integrity-anchored",
 };
 
 export default function RootLayout({
@@ -12,7 +22,10 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
-      <body style={{ margin: 0, fontFamily: "system-ui, sans-serif" }}>
+      <body>
+        <Suspense fallback={null}>
+          <ThreeBackground />
+        </Suspense>
         {children}
       </body>
     </html>

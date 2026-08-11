@@ -22,6 +22,12 @@ class VerifyIntegrityBody(BaseModel):
     content_hash: str
 
 
+class RegisterAccessKeyBody(BaseModel):
+    asset_id: str
+    key_digest: str
+    actor_user_id: str
+
+
 AdapterDep = Annotated[BlockchainAdapter, Depends(get_ledger_adapter)]
 
 
@@ -64,13 +70,38 @@ async def verify_record(
     record = adapter.get_integrity_record(asset_id)
     if record is None:
         raise HTTPException(status_code=404, detail=f"no ledger record for asset: {asset_id}")
-    ok = record.content_hash == body.content_hash
+    ok = adapter.verify_integrity(asset_id, body.content_hash)
     return {
         "asset_id": asset_id,
         "registered": True,
         "verified": ok,
         "record": record.to_dict(),
     }
+
+
+@router.post("/access-keys", status_code=status.HTTP_201_CREATED)
+async def register_access_key(
+    body: RegisterAccessKeyBody,
+    adapter: AdapterDep,
+) -> dict[str, str]:
+    """Anchor a blinded judge-issued access key on the demo ledger."""
+    record = adapter.record_access_key(
+        asset_id=body.asset_id,
+        key_digest=body.key_digest,
+        actor_user_id=body.actor_user_id,
+    )
+    return record.to_dict()
+
+
+@router.get("/access-keys/{asset_id}")
+async def get_access_key_record(
+    asset_id: str,
+    adapter: AdapterDep,
+) -> dict[str, str]:
+    record = adapter.get_access_key_record(asset_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail=f"no access key record for asset: {asset_id}")
+    return record.to_dict()
 
 
 __all__ = ["router"]

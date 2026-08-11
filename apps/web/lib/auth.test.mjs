@@ -28,32 +28,28 @@ import {
   validateLogin,
 } from "./auth.mjs";
 
-test("canUpload allows ADMIN and LAWYER only", () => {
-  assert.equal(canUpload(ROLES.ADMIN), true);
+test("canUpload allows JUDGE, LAWYER and ADMIN", () => {
+  assert.equal(canUpload(ROLES.JUDGE), true);
   assert.equal(canUpload(ROLES.LAWYER), true);
-  assert.equal(canUpload(ROLES.JUDGE), false);
-  assert.equal(canUpload(ROLES.CITIZEN), false);
+  assert.equal(canUpload(ROLES.ADMIN), true);
 });
 
 test("canViewAll allows ADMIN, LAWYER, JUDGE", () => {
   assert.equal(canViewAll(ROLES.ADMIN), true);
   assert.equal(canViewAll(ROLES.LAWYER), true);
   assert.equal(canViewAll(ROLES.JUDGE), true);
-  assert.equal(canViewAll(ROLES.CITIZEN), false);
 });
 
 test("canDelete is ADMIN-only", () => {
   assert.equal(canDelete(ROLES.ADMIN), true);
   assert.equal(canDelete(ROLES.JUDGE), false);
   assert.equal(canDelete(ROLES.LAWYER), false);
-  assert.equal(canDelete(ROLES.CITIZEN), false);
 });
 
 test("canVerify is JUDGE-only", () => {
   assert.equal(canVerify(ROLES.JUDGE), true);
   assert.equal(canVerify(ROLES.ADMIN), false);
   assert.equal(canVerify(ROLES.LAWYER), false);
-  assert.equal(canVerify(ROLES.CITIZEN), false);
 });
 
 test("token storage roundtrip via session storage", () => {

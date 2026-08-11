@@ -9,6 +9,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from app.config.settings import AISettings
+from app.domain.contracts import DocSupportError
 from app.domain.models import AIAnswer, AIStatus, Citation, Confidence
 from app.main import create_app
 from app.services.ai_status import AIStatusStore
@@ -176,6 +177,31 @@ async def test_summarize_accepts_asset_only_body() -> None:
         )
         assert resp.status_code == 200
         assert resp.json()["confidence"] == "SUPPORTED"
+
+
+@pytest.mark.asyncio
+async def test_index_unreadable_pdf_returns_400() -> None:
+    """A corrupt PDF should surface as a clean 400, not a 500."""
+    app = create_app(AISettings(jwt_secret=_DEV_SECRET))
+
+    class CorruptPdfRag(FakeRag):
+        async def index_document(self, **kwargs: object) -> None:
+            raise DocSupportError("This document is not a readable PDF.")
+
+    class CorruptPdfAI(FakeAI):
+        def rag(self) -> CorruptPdfRag:
+            return CorruptPdfRag()
+
+    app.state.ai = CorruptPdfAI()
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        resp = await client.post(
+            "/api/ai/index",
+            json={"asset_id": "a1"},
+            headers={"Authorization": f"Bearer {_token('user-a')}"},
+        )
+        assert resp.status_code == 400
+        assert resp.json()["detail"] == "This document is not a readable PDF."
 
 
 @pytest.mark.asyncio

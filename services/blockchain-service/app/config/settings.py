@@ -14,6 +14,9 @@ class BlockchainSettings(BaseSettings):
     )
 
     ledger_name: str = "demo-ledger-v1"
+    ledger_backend: str = "memory"
+    database_url: str = "postgresql://postgres:postgres@localhost:5432/justicechain"
+    ledger_signature_key: str = "justicechain-dev-ledger-signature-key-change-me"
 
 
 def get_blockchain_settings() -> BlockchainSettings:

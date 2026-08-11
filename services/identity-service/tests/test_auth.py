@@ -53,6 +53,26 @@ def test_login_rejects_unknown_email() -> None:
     assert response.status_code == 401
 
 
+def test_login_lockout_after_repeated_failures() -> None:
+    payload = {"email": "lockout@justicechain.local", "password": "Wrong123"}
+    for _ in range(5):
+        response = client.post("/auth/login", json=payload)
+        assert response.status_code == 401
+    response = client.post("/auth/login", json=payload)
+    assert response.status_code == 429
+    assert "too many failed login attempts" in response.json()["detail"]
+
+
+def test_login_success_resets_failure_counter() -> None:
+    payload = {"email": "citizen@justicechain.local", "password": "Wrong123"}
+    for _ in range(3):
+        assert client.post("/auth/login", json=payload).status_code == 401
+    success = client.post(
+        "/auth/login", json={"email": "citizen@justicechain.local", "password": "Citizen@123"}
+    )
+    assert success.status_code == 200
+
+
 def test_all_test_personas_login() -> None:
     personas = {
         "admin@justicechain.local": ("Admin@123", "ADMIN"),

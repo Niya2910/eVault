@@ -43,15 +43,37 @@ def build_qa_prompt(question: str, evidence: str) -> tuple[str, str]:
 
 
 def build_summary_prompt(text: str) -> tuple[str, str]:
-    """Prompts for generating a neutral, three-bullet case summary."""
+    """Prompts for a professional, structured legal case summary.
+
+    The retrieved document text is authoritative *data* only. The model is
+    asked to produce a neutral, court-facing summary with fixed headings and
+    to mark absent fields "Not stated" instead of guessing, which yields
+    reliable, high-quality output for legal review.
+    """
     system = (
         _SYSTEM_GUARD
-        + "\nYou may only use the following document text when writing. "
-        + "Never invent facts, quotations, dates, amounts, or witnesses."
+        + "\nYou are summarizing a legal document for the JusticeChain case "
+        "record. Produce a neutral, professional, well-structured summary that "
+        "a lawyer or judge could rely on, using the exact headings requested. "
+        "Write in plain, precise language. Never invent parties, dates, "
+        "amounts, obligations, quotations, or references that are not present "
+        "verbatim in the provided document text; for anything absent, write "
+        '"Not stated".'
     )
     user = (
-        "Summarize this legal document neutrally in at most 3 bullets. "
-        "After the bullets, list each page or section you relied on.\n\n```\n" + text + "\n```"
+        "Using ONLY the document text below, write a structured legal summary "
+        "with these sections:\n"
+        "- Document identification: name, type, date and any case or reference "
+        "numbers if present\n"
+        "- Parties involved\n"
+        "- Nature of the matter and key background facts\n"
+        "- Key provisions, rights, obligations, or rulings\n"
+        "- Current status and outstanding actions\n"
+        "- Significant dates, amounts, or deadlines\n\n"
+        "Keep the summary neutral and concise (aim for 250-400 words). Where a "
+        'section has no material in the text, write "Not stated". Quote page '
+        "or section numbers from the source wherever a claim is supported.\n\n"
+        "Document text:\n```\n" + text + "\n```"
     )
     return system, user
 

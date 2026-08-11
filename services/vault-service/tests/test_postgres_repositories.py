@@ -19,8 +19,12 @@ import pytest
 from shared.database import Database
 
 from app.domain.blockchain import IntegrityRecord, LedgerStatus
+from app.domain.entities.access_key import AccessKeyRecord
 from app.domain.entities.asset_audit_event import AssetAuditEvent, AuditEventType
 from app.domain.entities.legal_asset import AssetStatus, IntegrityStatus, LegalAsset
+from app.infrastructure.repositories.postgres_access_key_repository import (
+    PostgresAccessKeyRepository,
+)
 from app.infrastructure.repositories.postgres_asset_repository import (
     PostgresAssetRepository,
 )
@@ -57,6 +61,11 @@ def audit_repo(db: Database) -> PostgresAuditRepository:
 @pytest.fixture()
 def integrity_repo(db: Database) -> PostgresIntegrityRepository:
     return PostgresIntegrityRepository(db)
+
+
+@pytest.fixture()
+def access_key_repo(db: Database) -> PostgresAccessKeyRepository:
+    return PostgresAccessKeyRepository(db)
 
 
 def _make_asset() -> LegalAsset:
@@ -142,3 +151,45 @@ def test_integrity_record_round_trip(
     assert fetched.transaction_id == record.transaction_id
     assert fetched.content_hash == record.content_hash
     assert fetched.status == LedgerStatus.COMMITTED
+
+
+def test_access_key_save_find_revoke_round_trip(
+    access_key_repo: PostgresAccessKeyRepository,
+) -> None:
+    asset_id = str(uuid.uuid4())
+    record = AccessKeyRecord(
+        asset_id=asset_id,
+        key_digest="sha256:blinded-key-digest",
+        created_by="judge-1",
+        anchor_transaction_id="ak-txn-1",
+    )
+    access_key_repo.save(record)
+
+    fetched = access_key_repo.find_by_digest(asset_id, record.key_digest)
+    assert fetched is not None
+    assert fetched.key_id == record.key_id
+    assert fetched.asset_id == asset_id
+    assert fetched.created_by == "judge-1"
+    assert fetched.anchor_transaction_id == "ak-txn-1"
+    assert fetched.revoked is False
+
+    listed = access_key_repo.list_for_asset(asset_id)
+    assert len(listed) == 1
+    assert listed[0].key_digest == record.key_digest
+
+    assert access_key_repo.revoke_all(asset_id) == 1
+    assert access_key_repo.find_by_digest(asset_id, record.key_digest) is None
+    assert access_key_repo.revoke_all(asset_id) == 0
+
+
+def test_access_key_digest_is_scoped_to_asset(
+    access_key_repo: PostgresAccessKeyRepository,
+) -> None:
+    asset_id = str(uuid.uuid4())
+    other_asset_id = str(uuid.uuid4())
+    digest = "sha256:scoped-digest"
+    access_key_repo.save(AccessKeyRecord(asset_id=asset_id, key_digest=digest))
+
+    assert access_key_repo.find_by_digest(asset_id, digest) is not None
+    assert access_key_repo.find_by_digest(other_asset_id, digest) is None
+    assert access_key_repo.list_for_asset(other_asset_id) == []

@@ -2,6 +2,7 @@
 
 from app.config.settings import get_vault_settings
 from app.domain.blockchain import BlockchainAdapter
+from app.domain.repositories.access_key_repository import AccessKeyRepository
 from app.domain.repositories.asset_repository import AssetRepository
 from app.domain.repositories.audit_repository import AuditRepository
 from app.domain.repositories.integrity_repository import IntegrityRepository
@@ -13,11 +14,17 @@ from app.infrastructure.blockchain.persistent_integrity_adapter import (
     PersistentIntegrityAdapter,
 )
 from app.infrastructure.database import get_database
+from app.infrastructure.repositories.in_memory_access_key_repository import (
+    InMemoryAccessKeyRepository,
+)
 from app.infrastructure.repositories.in_memory_asset_repository import (
     InMemoryAssetRepository,
 )
 from app.infrastructure.repositories.in_memory_audit_repository import (
     InMemoryAuditRepository,
+)
+from app.infrastructure.repositories.postgres_access_key_repository import (
+    PostgresAccessKeyRepository,
 )
 from app.infrastructure.repositories.postgres_asset_repository import (
     PostgresAssetRepository,
@@ -35,6 +42,7 @@ from app.services.asset_verification_service import AssetVerificationService
 from app.services.audit_service import AuditService
 from app.services.encryption_service import EncryptionService
 from app.services.hash_service import HashService
+from app.services.share_key_service import ShareKeyService
 
 _settings = get_vault_settings()
 
@@ -52,16 +60,19 @@ _database = get_database()
 _asset_repository: AssetRepository
 _audit_repository: AuditRepository
 _integrity_repository: IntegrityRepository | None
+_access_key_repository: AccessKeyRepository
 
 if _settings.persistence_backend == "postgres":
     if _database is None:
         raise RuntimeError("postgres persistence backend requires DATABASE_URL")
     _asset_repository = PostgresAssetRepository(_database)
     _audit_repository = PostgresAuditRepository(_database)
+    _access_key_repository = PostgresAccessKeyRepository(_database)
     _integrity_repository = PostgresIntegrityRepository(_database, _settings.ledger_name)
 else:
     _asset_repository = InMemoryAssetRepository()
     _audit_repository = InMemoryAuditRepository()
+    _access_key_repository = InMemoryAccessKeyRepository()
     _integrity_repository = None
 
 _hash_service = HashService()
@@ -81,13 +92,21 @@ if _integrity_repository is not None:
         integrity=_integrity_repository,
     )
 
+_audit_service = AuditService(_audit_repository)
+
+_share_key_service = ShareKeyService(
+    repository=_access_key_repository,
+    blockchain=_blockchain_adapter,
+    audit=_audit_service,
+)
+
 _asset_upload_service = AssetUploadService(
     repository=_asset_repository,
     storage=_storage_adapter,
     encryption=_encryption_service,
     blockchain=_blockchain_adapter,
     hash_service=_hash_service,
-    audit=AuditService(_audit_repository),
+    audit=_audit_service,
     max_upload_bytes=_settings.max_upload_bytes,
 )
 
@@ -97,14 +116,19 @@ _asset_verification_service = AssetVerificationService(
     encryption=_encryption_service,
     blockchain=_blockchain_adapter,
     hash_service=_hash_service,
-    audit=AuditService(_audit_repository),
+    audit=_audit_service,
 )
 
 _asset_content_service = AssetContentService(
     repository=_asset_repository,
     storage=_storage_adapter,
     encryption=_encryption_service,
+    access_keys=_share_key_service,
 )
+
+
+def get_access_key_service() -> ShareKeyService:
+    return _share_key_service
 
 
 def get_asset_content_service() -> AssetContentService:

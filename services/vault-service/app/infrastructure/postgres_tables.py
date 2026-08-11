@@ -67,4 +67,23 @@ integrity_records = sa.Table(
     schema="vault",
 )
 
-__all__ = ["asset_versions", "audit_events", "integrity_records", "legal_assets"]
+access_keys = sa.Table(
+    "access_keys",
+    sa.MetaData(),
+    sa.Column("key_id", sa.Uuid(), primary_key=True),
+    sa.Column("asset_id", sa.Uuid(), nullable=False),
+    sa.Column("key_digest", sa.Text(), nullable=False),
+    sa.Column("created_by", sa.Text(), nullable=False),
+    sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+    sa.Column("revoked_at", sa.DateTime(timezone=True), nullable=True),
+    sa.Column("anchor_transaction_id", sa.Text(), nullable=True),
+    schema="vault",
+)
+
+__all__ = [
+    "access_keys",
+    "asset_versions",
+    "audit_events",
+    "integrity_records",
+    "legal_assets",
+]

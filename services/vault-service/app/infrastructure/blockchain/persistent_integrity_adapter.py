@@ -7,7 +7,7 @@ write-through mirror so that integrity records survive service restarts.
 
 from __future__ import annotations
 
-from app.domain.blockchain import BlockchainAdapter, IntegrityRecord
+from app.domain.blockchain import AccessKeyAnchor, BlockchainAdapter, IntegrityRecord
 from app.domain.repositories.integrity_repository import IntegrityRepository
 
 
@@ -43,6 +43,21 @@ class PersistentIntegrityAdapter(BlockchainAdapter):
         if record is not None:
             self._integrity.save(record)
         return record
+
+    def register_access_key(
+        self,
+        *,
+        asset_id: str,
+        key_digest: str,
+        actor_user_id: str,
+    ) -> AccessKeyAnchor:
+        # Access keys are already durable in the vault's own ``access_keys``
+        # table; the ledger anchor is recorded through the inner adapter only.
+        return self._inner.register_access_key(
+            asset_id=asset_id,
+            key_digest=key_digest,
+            actor_user_id=actor_user_id,
+        )
 
 
 __all__ = ["PersistentIntegrityAdapter"]

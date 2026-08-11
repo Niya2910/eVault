@@ -8,7 +8,12 @@ from datetime import UTC, datetime
 from hashlib import sha256
 from threading import Lock
 
-from app.domain.blockchain import BlockchainAdapter, IntegrityRecord, LedgerStatus
+from app.domain.blockchain import (
+    AccessKeyAnchor,
+    BlockchainAdapter,
+    IntegrityRecord,
+    LedgerStatus,
+)
 
 
 class InMemoryBlockchainAdapter(BlockchainAdapter):
@@ -16,6 +21,7 @@ class InMemoryBlockchainAdapter(BlockchainAdapter):
 
     def __init__(self) -> None:
         self._ledger: dict[str, IntegrityRecord] = {}
+        self._access_keys: dict[str, AccessKeyAnchor] = {}
         self._lock = Lock()
 
     def register_integrity_record(
@@ -43,6 +49,26 @@ class InMemoryBlockchainAdapter(BlockchainAdapter):
     def get_integrity_record(self, asset_id: str) -> IntegrityRecord | None:
         with self._lock:
             return self._ledger.get(asset_id)
+
+    def register_access_key(
+        self,
+        *,
+        asset_id: str,
+        key_digest: str,
+        actor_user_id: str,
+    ) -> AccessKeyAnchor:
+        digest = sha256(f"access:{asset_id}:{key_digest}".encode()).hexdigest()
+        anchor = AccessKeyAnchor(
+            transaction_id=f"ak-{digest[:32]}",
+            asset_id=asset_id,
+            key_digest=key_digest,
+            actor_user_id=actor_user_id,
+            timestamp=datetime.now(UTC),
+            status=LedgerStatus.COMMITTED,
+        )
+        with self._lock:
+            self._access_keys[asset_id] = anchor
+        return anchor
 
 
 __all__ = ["InMemoryBlockchainAdapter"]
